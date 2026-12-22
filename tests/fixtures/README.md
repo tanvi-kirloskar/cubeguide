@@ -1,5 +1,6 @@
 # Test Fixtures
 
-This directory will hold small deterministic fixtures shared across unit tests (for example, JSON annotations or synthetic pixel arrays for E1 and E2).
-
-**No external datasets are stored here.** Contract validation tests currently construct minimal inline objects inside `tests/unit/validation.test.ts`.
+- `synthetic/` contains **deterministic, zero-dependency synthetic fixtures** (`types.ts`, `generator.ts`, `catalog.json`) for pre-E1 and pre-E2 verification.
+- Every synthetic fixture is explicitly labelled `synthetic: true` and registered in `docs/phase-0/dataset-register.md`.
+- Synthetic fixtures are strictly kept separate from future real-world datasets and **do not prove real-world camera accuracy**.
+- **No external real-world datasets are stored in this repository.**

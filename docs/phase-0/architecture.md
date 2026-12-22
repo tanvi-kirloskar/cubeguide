@@ -53,3 +53,14 @@ Fixture Image / Video Frame
 3. **Discriminated `ValidationResult<T>`:** Validators return `{ ok: true, value }` or `{ ok: false, errors }` instead of throwing exceptions on untrusted fixture or frame data.
 4. **No DOM globals in `src/core/`:** `ImageFrame` uses plain dimensions and `Uint8ClampedArray` so core contracts and vision algorithms remain runnable under Node-based Vitest tests.
 5. **Safe DOM rendering:** `src/main.ts` builds nodes with `document.createElement` and `textContent` rather than raw HTML string interpolation.
+
+## Phase 0 Geometry & Runtime Decisions (Post-P0.2 Review)
+
+- **First guided scanning mode:** Fixed alignment-box scanning.
+- **E1 live geometry candidates (to benchmark — no winner assumed):**
+  - Primary candidate: **sticker-centre lattice fitting** (detecting sticker candidates and fitting a 3×3 projective grid to their centres).
+  - Competing candidate: **outer quadrilateral detection** (outer face contour + polygon approximation).
+- **Terminology:** **Homography** is the $3\times 3$ planar projective transformation matrix between unit face space $[0,1]^2$ and image space. **Perspective rectification** is resampling a tilted face into a flat square image via the inverse homography; direct sampling instead projects unit coordinates into the raw frame using the forward homography.
+- **Colour labels:** Remain **provisional** until 6-centre calibration and full 54-sticker cube reconstruction.
+- **OpenCV.js:** Benchmark/reference option only, not an approved production dependency.
+- **Deferred:** Optical flow and learned keypoints/ML detectors.
