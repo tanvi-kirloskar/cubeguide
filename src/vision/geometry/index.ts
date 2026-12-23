@@ -19,3 +19,5 @@ export interface QuadGeometry {
   /** Returns sampling regions for the 9 stickers in row-major order (0..8). */
   deriveStickerRegions(quad: Quad, insetRatio: number): readonly Quad[];
 }
+
+export * from './quad-geometry';
