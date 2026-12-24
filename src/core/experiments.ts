@@ -8,8 +8,8 @@ export const PHASE_0_EXPERIMENTS: readonly ExperimentSummary[] = [
   {
     id: 'E1',
     title: 'Cube Detection & Tracking',
-    status: 'not_started',
-    statusLabel: 'Not started.',
+    status: 'in_progress',
+    statusLabel: 'In progress (E1.1a Stage 2).',
     summary:
       'Evaluate whether classical browser-based computer vision can detect a cube face, localize its four corners, and maintain stable geometry across consecutive frames.',
     provisionalGate:

@@ -5,14 +5,19 @@ import {
 } from '../../experiments/e1-detection/capture-lab/schema';
 import {
   addEntry,
+  canRedo,
+  canUndo,
   createCaptureSession,
   exportCaptureDocument,
+  getEntryActiveSlot,
+  getEntryHistory,
   getSelectedEntry,
   importCaptureDocument,
   isSessionDirty,
   markSessionSaved,
   redo,
   removeEntry,
+  replaceCorners,
   selectEntry,
   setActiveSlot,
   setActiveVisibility,
@@ -197,7 +202,7 @@ describe('CaptureSessionState dirty baseline and undo/redo', () => {
     state = redo(state);
     state = redo(state);
     expect(getSelectedEntry(state)?.record.corners?.[0].point).toEqual({ x: 120, y: 110 });
-    expect(state.future).toHaveLength(1);
+    expect(getEntryHistory(state, 'REC-1').future).toHaveLength(1);
 
     // A new edit branches history and clears redo stack.
     state = setAnnotatedSlot(
@@ -207,7 +212,7 @@ describe('CaptureSessionState dirty baseline and undo/redo', () => {
       { x: 400, y: 400 },
       '2026-12-23T06:04:00Z',
     );
-    expect(state.future).toHaveLength(0);
+    expect(getEntryHistory(state, 'REC-1').future).toHaveLength(0);
     expect(getSelectedEntry(state)?.record.corners?.[2].point).toEqual({ x: 400, y: 400 });
   });
 });
@@ -282,14 +287,16 @@ describe('visibility transitions, queue management, and negative frames', () => 
     expect(state.entries.map((e) => e.record.id)).toEqual(['REC-1', 'REC-3']);
     expect(state.selectedEntryId).toBe('REC-3');
 
-    // Removing unselected entry keeps current selection.
+    // Removing unselected entry keeps current selection and discards only REC-1's history.
     state = removeEntry(state, 'REC-1');
     expect(state.entries.map((e) => e.record.id)).toEqual(['REC-3']);
     expect(state.selectedEntryId).toBe('REC-3');
+    expect(state.historyByEntryId).not.toHaveProperty('REC-1');
 
-    // Undo restores removed entries.
-    state = undo(state);
-    expect(state.entries.map((e) => e.record.id)).toEqual(['REC-1', 'REC-3']);
+    // Undo on REC-3 is a safe no-op and never resurrects removed entry REC-1.
+    expect(canUndo(state)).toBe(false);
+    expect(undo(state)).toBe(state);
+    expect(state.entries.map((e) => e.record.id)).toEqual(['REC-3']);
   });
 
   it('clears points on negative frames, restores via undo, and blocks out-of-bounds clicks', () => {
@@ -374,5 +381,360 @@ describe('visibility transitions, queue management, and negative frames', () => 
       expect(goodImport.state.entries).toHaveLength(2);
       expect(isSessionDirty(goodImport.state)).toBe(false);
     }
+  });
+
+  it('replaces all 4 corners atomically while preserving per-corner visibility and single-step undo', () => {
+    let state = createCaptureSession('REC-E1-001-pilot', 'R');
+    state = addEntry(state, makeEntry('REC-1'));
+    state = replaceCorners(
+      state,
+      [
+        { index: 0, visibility: 'visible', point: { x: 90, y: 50 } },
+        { index: 1, visibility: 'visible', point: { x: 230, y: 50 } },
+        { index: 2, visibility: 'partially_occluded', point: { x: 230, y: 190 } },
+        { index: 3, visibility: 'visible', point: { x: 90, y: 190 } },
+      ],
+      '2026-12-24T04:40:00Z',
+    );
+    state = markSessionSaved(state);
+
+    // Reorder cyclically by 1 step while keeping partial visibility attached to (230, 190).
+    state = replaceCorners(
+      state,
+      [
+        { index: 0, visibility: 'visible', point: { x: 230, y: 50 } },
+        { index: 1, visibility: 'partially_occluded', point: { x: 230, y: 190 } },
+        { index: 2, visibility: 'visible', point: { x: 90, y: 190 } },
+        { index: 3, visibility: 'visible', point: { x: 90, y: 50 } },
+      ],
+      '2026-12-24T04:41:00Z',
+    );
+    expect(getSelectedEntry(state)?.record.corners?.[1]).toEqual({
+      index: 1,
+      visibility: 'partially_occluded',
+      point: { x: 230, y: 190 },
+    });
+    expect(isSessionDirty(state)).toBe(true);
+
+    // One undo restores all 4 corners and clean baseline simultaneously.
+    state = undo(state);
+    expect(getSelectedEntry(state)?.record.corners?.[2]).toEqual({
+      index: 2,
+      visibility: 'partially_occluded',
+      point: { x: 230, y: 190 },
+    });
+    expect(isSessionDirty(state)).toBe(false);
+  });
+});
+
+describe('per-image undo/redo isolation regression tests', () => {
+  it('pressing Undo while R1_04 is selected never modifies R1_05 or R1_06', () => {
+    let state = createCaptureSession('REC-E1-001-pilot', 'R');
+    state = addEntry(state, makeEntry('R1_04'));
+    state = addEntry(state, makeEntry('R1_05'));
+    state = addEntry(state, makeEntry('R1_06'));
+
+    // Annotate R1_05 (corner + sticker centre)
+    state = selectEntry(state, 'R1_05');
+    state = setAnnotatedSlot(
+      state,
+      { kind: 'corner', index: 0 },
+      'visible',
+      { x: 559, y: 130 },
+      '2026-12-24T06:22:00Z',
+    );
+    state = setAnnotatedSlot(
+      state,
+      { kind: 'center', index: 4 },
+      'visible',
+      { x: 777, y: 365 },
+      '2026-12-24T06:22:14Z',
+    );
+
+    // Annotate R1_06 (corner + sticker centre)
+    state = selectEntry(state, 'R1_06');
+    state = setAnnotatedSlot(
+      state,
+      { kind: 'corner', index: 0 },
+      'visible',
+      { x: 601, y: 174 },
+      '2026-12-24T06:23:00Z',
+    );
+    state = setAnnotatedSlot(
+      state,
+      { kind: 'center', index: 5 },
+      'visible',
+      { x: 932, y: 369 },
+      '2026-12-24T06:24:03Z',
+    );
+
+    const r105Before = state.entries.find((e) => e.record.id === 'R1_05');
+    const r106Before = state.entries.find((e) => e.record.id === 'R1_06');
+
+    // Select R1_04 (which has zero edits of its own) and press Undo repeatedly.
+    state = selectEntry(state, 'R1_04');
+    expect(canUndo(state)).toBe(false);
+    expect(canRedo(state)).toBe(false);
+    state = undo(state);
+    state = undo(state);
+    state = undo(state);
+
+    // R1_05 and R1_06 must remain byte-for-byte / reference identical.
+    expect(state.entries.find((e) => e.record.id === 'R1_05')).toBe(r105Before);
+    expect(state.entries.find((e) => e.record.id === 'R1_06')).toBe(r106Before);
+    expect(getEntryHistory(state, 'R1_05').past).toHaveLength(2);
+    expect(getEntryHistory(state, 'R1_06').past).toHaveLength(2);
+  });
+
+  it('keeps independent undo/redo stacks and redo branches when switching between images', () => {
+    let state = createCaptureSession('REC-E1-001-pilot', 'R');
+    state = addEntry(state, makeEntry('R1_04'));
+    state = addEntry(state, makeEntry('R1_06'));
+
+    // Edit R1_04 twice (place then move S5).
+    state = selectEntry(state, 'R1_04');
+    state = setAnnotatedSlot(
+      state,
+      { kind: 'center', index: 5 },
+      'visible',
+      { x: 798, y: 378 },
+      '2026-12-24T06:21:00Z',
+    );
+    state = setAnnotatedSlot(
+      state,
+      { kind: 'center', index: 5 },
+      'visible',
+      { x: 784, y: 375 },
+      '2026-12-24T07:00:00Z',
+    );
+
+    // Edit R1_06 twice (place then move S5).
+    state = selectEntry(state, 'R1_06');
+    state = setAnnotatedSlot(
+      state,
+      { kind: 'center', index: 5 },
+      'visible',
+      { x: 932, y: 369 },
+      '2026-12-24T06:24:00Z',
+    );
+    state = setAnnotatedSlot(
+      state,
+      { kind: 'center', index: 5 },
+      'visible',
+      { x: 917, y: 368 },
+      '2026-12-24T07:05:00Z',
+    );
+
+    // Undo R1_06 once (leaving 1 redo step on R1_06).
+    state = undo(state);
+    expect(getSelectedEntry(state)?.record.stickerCenters?.[5].point).toEqual({
+      x: 932,
+      y: 369,
+    });
+    expect(canRedo(state)).toBe(true);
+
+    // Switch to R1_04, undo once, then make a NEW edit on R1_04.
+    state = selectEntry(state, 'R1_04');
+    expect(canUndo(state)).toBe(true);
+    expect(canRedo(state)).toBe(false);
+    state = undo(state);
+    expect(getSelectedEntry(state)?.record.stickerCenters?.[5].point).toEqual({
+      x: 798,
+      y: 378,
+    });
+    state = setAnnotatedSlot(
+      state,
+      { kind: 'center', index: 4 },
+      'partially_occluded',
+      { x: 658, y: 369 },
+      '2026-12-24T07:10:00Z',
+    );
+    expect(canRedo(state)).toBe(false);
+
+    // Switch back to R1_06 — its redo stack MUST still be intact!
+    state = selectEntry(state, 'R1_06');
+    expect(canRedo(state)).toBe(true);
+    state = redo(state);
+    expect(getSelectedEntry(state)?.record.stickerCenters?.[5].point).toEqual({
+      x: 917,
+      y: 368,
+    });
+
+    // R1_04 retained its own independent edits and visibility state.
+    const r104 = state.entries.find((e) => e.record.id === 'R1_04');
+    expect(r104?.record.stickerCenters?.[5].point).toEqual({ x: 798, y: 378 });
+    expect(r104?.record.stickerCenters?.[4]).toEqual({
+      index: 4,
+      visibility: 'partially_occluded',
+      point: { x: 658, y: 369 },
+    });
+  });
+
+  it('keeps Normalize CW Order atomic per image and preserves visibility across undo/redo', () => {
+    let state = createCaptureSession('REC-E1-001-pilot', 'R');
+    state = addEntry(state, makeEntry('R1_04'));
+    state = addEntry(state, makeEntry('R1_06'));
+
+    state = selectEntry(state, 'R1_06');
+    state = setAnnotatedSlot(
+      state,
+      { kind: 'corner', index: 0 },
+      'visible',
+      { x: 601, y: 174 },
+      '2026-12-24T07:00:00Z',
+    );
+    const r106Snapshot = getSelectedEntry(state);
+
+    // On R1_04, seed 4 corners with mixed visibilities and normalize CW in one step.
+    state = selectEntry(state, 'R1_04');
+    state = replaceCorners(
+      state,
+      [
+        { index: 0, visibility: 'visible', point: { x: 858, y: 186 } },
+        { index: 1, visibility: 'partially_occluded', point: { x: 837, y: 565 } },
+        { index: 2, visibility: 'visible', point: { x: 470, y: 542 } },
+        { index: 3, visibility: 'visible', point: { x: 480, y: 174 } },
+      ],
+      '2026-12-24T07:01:00Z',
+    );
+    state = replaceCorners(
+      state,
+      [
+        { index: 0, visibility: 'visible', point: { x: 480, y: 174 } },
+        { index: 1, visibility: 'visible', point: { x: 858, y: 186 } },
+        { index: 2, visibility: 'partially_occluded', point: { x: 837, y: 565 } },
+        { index: 3, visibility: 'visible', point: { x: 470, y: 542 } },
+      ],
+      '2026-12-24T07:02:00Z',
+    );
+
+    // Single undo restores pre-normalized order and visibility on R1_04 only.
+    state = undo(state);
+    expect(getSelectedEntry(state)?.record.corners?.[1]).toEqual({
+      index: 1,
+      visibility: 'partially_occluded',
+      point: { x: 837, y: 565 },
+    });
+    expect(state.entries.find((e) => e.record.id === 'R1_06')).toBe(r106Snapshot);
+
+    // Single redo reapplies normalized order and visibility cleanly.
+    state = redo(state);
+    expect(getSelectedEntry(state)?.record.corners?.[2]).toEqual({
+      index: 2,
+      visibility: 'partially_occluded',
+      point: { x: 837, y: 565 },
+    });
+    expect(state.entries.find((e) => e.record.id === 'R1_06')).toBe(r106Snapshot);
+  });
+
+  it('drops only the removed entry history and resets cleanly on import and per-image cap', () => {
+    let state = createCaptureSession('REC-E1-001-pilot', 'R');
+    state = addEntry(state, makeEntry('R1_01'));
+    state = addEntry(state, makeEntry('R1_04'));
+
+    // Record one edit on R1_04.
+    state = selectEntry(state, 'R1_04');
+    state = setAnnotatedSlot(
+      state,
+      { kind: 'corner', index: 0 },
+      'visible',
+      { x: 480, y: 174 },
+      '2026-12-24T07:00:00Z',
+    );
+    const r104HistoryBefore = getEntryHistory(state, 'R1_04');
+
+    // Exceed the 100-step cap on R1_01 — must NOT evict R1_04's history.
+    state = selectEntry(state, 'R1_01');
+    for (let i = 0; i < 105; i += 1) {
+      state = setAnnotatedSlot(
+        state,
+        { kind: 'corner', index: 0 },
+        'visible',
+        { x: 100 + i, y: 100 },
+        `2026-12-24T07:01:${String(i % 60).padStart(2, '0')}Z`,
+      );
+    }
+    expect(getEntryHistory(state, 'R1_01').past).toHaveLength(100);
+    expect(getEntryHistory(state, 'R1_04')).toBe(r104HistoryBefore);
+
+    // Removing R1_01 discards only R1_01's history; R1_04 remains intact.
+    state = removeEntry(state, 'R1_01');
+    expect(state.historyByEntryId).not.toHaveProperty('R1_01');
+    expect(getEntryHistory(state, 'R1_04')).toBe(r104HistoryBefore);
+
+    // Re-adding R1_01 starts with an empty history (no zombie undo steps).
+    state = addEntry(state, makeEntry('R1_01'));
+    expect(getEntryHistory(state, 'R1_01').past).toHaveLength(0);
+    expect(canUndo(state)).toBe(false);
+
+    // Invalid import preserves R1_04 history; valid import resets all histories cleanly.
+    const bad = importCaptureDocument(state, { schemaVersion: 99 });
+    expect(bad.ok).toBe(false);
+    expect(getEntryHistory(bad.state, 'R1_04')).toBe(r104HistoryBefore);
+
+    const exported = exportCaptureDocument(state, '2026-12-24T07:10:00Z');
+    const good = importCaptureDocument(state, exported);
+    expect(good.ok).toBe(true);
+    if (good.ok) {
+      expect(good.state.historyByEntryId).toEqual({});
+      expect(good.state.activeSlotByEntryId).toEqual({});
+      expect(good.state.activeSlot).toEqual({ kind: 'corner', index: 0 });
+      expect(canUndo(good.state)).toBe(false);
+      expect(canRedo(good.state)).toBe(false);
+    }
+  });
+
+  it('stores active annotation slot independently per image and preserves visibility preference', () => {
+    let state = createCaptureSession('REC-E1-001-pilot', 'R');
+    state = addEntry(state, makeEntry('IMG-A'));
+    state = addEntry(state, makeEntry('IMG-B'));
+
+    // Move IMG-A to Sticker Centre S0 via autoAdvance from Corner 3.
+    state = selectEntry(state, 'IMG-A');
+    state = setActiveSlot(state, { kind: 'corner', index: 3 });
+    state = setAnnotatedSlot(
+      state,
+      { kind: 'corner', index: 3 },
+      'visible',
+      { x: 100, y: 400 },
+      '2026-12-24T08:00:00Z',
+      { autoAdvance: true },
+    );
+    expect(state.activeSlot).toEqual({ kind: 'center', index: 0 });
+    expect(getEntryActiveSlot(state, 'IMG-A')).toEqual({ kind: 'center', index: 0 });
+
+    // Switching to unedited IMG-B must start at Corner 0, NOT inherit S0 from IMG-A.
+    state = selectEntry(state, 'IMG-B');
+    expect(state.activeSlot).toEqual({ kind: 'corner', index: 0 });
+
+    // Advance IMG-B to Corner 2 manually.
+    state = setActiveSlot(state, { kind: 'corner', index: 2 });
+    state = selectEntry(state, 'IMG-A');
+    expect(state.activeSlot).toEqual({ kind: 'center', index: 0 });
+
+    // Manually changing activeVisibility is a tool preference and survives undo of a non-autoAdvance edit.
+    state = setActiveVisibility(state, 'partially_occluded');
+    state = undo(state); // autoAdvance edit restores Corner 3 + previous visibility='visible'
+    expect(state.activeSlot).toEqual({ kind: 'corner', index: 3 });
+    expect(getEntryActiveSlot(state, 'IMG-A')).toEqual({ kind: 'corner', index: 3 });
+
+    // Non-autoAdvance edit keeps manually chosen tool preference across undo.
+    state = setAnnotatedSlot(
+      state,
+      { kind: 'corner', index: 3 },
+      'partially_occluded',
+      { x: 105, y: 405 },
+      '2026-12-24T08:01:00Z',
+      { autoAdvance: false },
+    );
+    state = setActiveVisibility(state, 'partially_occluded');
+    state = undo(state);
+    expect(state.activeVisibility).toBe('partially_occluded');
+
+    // Removing IMG-A discards only IMG-A's remembered slot and restores IMG-B's Corner 2.
+    state = removeEntry(state, 'IMG-A');
+    expect(state.activeSlotByEntryId).not.toHaveProperty('IMG-A');
+    expect(state.selectedEntryId).toBe('IMG-B');
+    expect(state.activeSlot).toEqual({ kind: 'corner', index: 2 });
   });
 });

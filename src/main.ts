@@ -1,5 +1,11 @@
 import './styles.css';
 import { PHASE_0_EXPERIMENTS, type ExperimentSummary } from './core';
+import {
+  mountCaptureLab,
+  type CaptureLabHandle,
+} from '../experiments/e1-detection/capture-lab/capture-lab-ui';
+
+type AppView = 'overview' | 'capture-lab';
 
 function createElement<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -94,9 +100,58 @@ function renderDashboard(root: HTMLElement): void {
   root.replaceChildren(shell);
 }
 
+function renderApp(root: HTMLElement): void {
+  let activeView: AppView = 'overview';
+  let captureLabHandle: CaptureLabHandle | null = null;
+
+  const nav = createElement('nav', 'top-nav');
+  nav.setAttribute('aria-label', 'CubeGuide Views');
+  const brand = createElement('span', 'top-nav-brand', 'CubeGuide');
+  const btnOverview = createElement('button', 'nav-tab is-active', 'Overview');
+  const btnCaptureLab = createElement('button', 'nav-tab', 'Capture Lab');
+  btnOverview.type = 'button';
+  btnCaptureLab.type = 'button';
+  const tabGroup = createElement('div', 'nav-tabs');
+  tabGroup.append(btnOverview, btnCaptureLab);
+  nav.append(brand, tabGroup);
+
+  const viewHost = createElement('div', 'view-host');
+  root.replaceChildren(nav, viewHost);
+
+  const showView = (next: AppView): void => {
+    if (next === activeView) {
+      return;
+    }
+    if (activeView === 'capture-lab' && captureLabHandle !== null) {
+      if (
+        captureLabHandle.isDirty() &&
+        !window.confirm('You have unsaved annotations. Leave Capture Lab and discard them?')
+      ) {
+        return;
+      }
+      captureLabHandle.dispose();
+      captureLabHandle = null;
+    }
+    activeView = next;
+    btnOverview.classList.toggle('is-active', next === 'overview');
+    btnCaptureLab.classList.toggle('is-active', next === 'capture-lab');
+
+    if (next === 'overview') {
+      renderDashboard(viewHost);
+    } else {
+      captureLabHandle = mountCaptureLab(viewHost);
+    }
+  };
+
+  btnOverview.addEventListener('click', () => showView('overview'));
+  btnCaptureLab.addEventListener('click', () => showView('capture-lab'));
+
+  renderDashboard(viewHost);
+}
+
 const appRoot = document.querySelector<HTMLElement>('#app');
 if (appRoot === null) {
   throw new Error('Could not find #app mount element in index.html.');
 }
 
-renderDashboard(appRoot);
+renderApp(appRoot);

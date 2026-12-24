@@ -23,6 +23,22 @@ import {
  * - `isDirty` is computed strictly by comparing current `entries` against the
  *   last saved/exported/imported baseline snapshot, so undoing back to the
  *   baseline restores a clean (`isDirty === false`) state.
+ * - Undo/redo history is strictly scoped **per image entry** (`historyByEntryId`).
+ *   Editing, undoing, redoing, or removing one image can never modify or discard
+ *   another image's annotations or history. Switching images preserves each
+ *   image's independent past/future stacks.
+ * - Queue structural actions (`addEntry`, `removeEntry`) do not push onto any
+ *   image's annotation history; removing an entry cleanly discards only its own
+ *   history stack.
+ * - Active annotation slot is stored **per image entry** (`activeSlotByEntryId`)
+ *   so switching between images preserves each image's editing cursor rather than
+ *   carrying one image's slot into another. `state.activeSlot` mirrors the
+ *   selected entry's slot for backward compatibility.
+ * - `activeVisibility` is intentionally a **tool preference** (like a brush mode),
+ *   not an undoable history step on its own. Manual clicks on Visible/Partial
+ *   stay outside history; only edits that reset visibility via `autoAdvance: true`
+ *   record a `visibilityTransition` so undoing that edit restores the mode that
+ *   produced it.
  * - Manual navigation (`selectEntry`, `setActiveSlot`, `setActiveVisibility`)
  *   is kept outside undo history. When an annotation edit itself moves the
  *   active slot or resets visibility (`autoAdvance: true`), that transition is
@@ -36,13 +52,14 @@ export type AnnotationSlot =
   | { readonly kind: 'center'; readonly index: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 };
 
 /**
- * Single undo/redo step. Manual navigation stays out of history; optional
- * `slotTransition` and `visibilityTransition` are recorded ONLY when the
- * annotation action itself changed them (e.g., `autoAdvance: true`).
+ * Single per-image annotation undo/redo step. Manual navigation stays out of
+ * history; optional `slotTransition` and `visibilityTransition` are recorded
+ * ONLY when the annotation action itself changed them (e.g., `autoAdvance: true`).
  */
 export interface HistoryStep {
-  readonly beforeEntries: readonly CaptureAnnotationEntry[];
-  readonly afterEntries: readonly CaptureAnnotationEntry[];
+  readonly entryId: string;
+  readonly beforeEntry: CaptureAnnotationEntry;
+  readonly afterEntry: CaptureAnnotationEntry;
   readonly slotTransition?: {
     readonly before: AnnotationSlot;
     readonly after: AnnotationSlot;
@@ -53,6 +70,12 @@ export interface HistoryStep {
   };
 }
 
+/** Independent undo/redo stacks for a single image entry. */
+export interface EntryHistoryStack {
+  readonly past: readonly HistoryStep[];
+  readonly future: readonly HistoryStep[];
+}
+
 export interface CaptureSessionState {
   readonly datasetId: string;
   readonly track: EvaluationTrack;
@@ -60,13 +83,17 @@ export interface CaptureSessionState {
   readonly selectedEntryId: string | null;
   readonly activeSlot: AnnotationSlot;
   readonly activeVisibility: PointVisibility;
-  readonly past: readonly HistoryStep[];
-  readonly future: readonly HistoryStep[];
+  /** Per-image active annotation slot keyed by `entry.record.id`. */
+  readonly activeSlotByEntryId: Readonly<Record<string, AnnotationSlot>>;
+  /** Per-image undo/redo stacks keyed by `entry.record.id`. */
+  readonly historyByEntryId: Readonly<Record<string, EntryHistoryStack>>;
   /** Canonical JSON snapshot of `entries` at the last saved/exported/imported baseline. */
   readonly savedBaselineSnapshot: string;
 }
 
 const MAX_UNDO_HISTORY = 100;
+const EMPTY_HISTORY: EntryHistoryStack = { past: [], future: [] };
+const DEFAULT_ACTIVE_SLOT: AnnotationSlot = { kind: 'corner', index: 0 };
 
 function emptyCorners(): NonNullable<AnnotationRecord['corners']> {
   return [
@@ -108,12 +135,50 @@ export function createCaptureSession(
     track,
     entries,
     selectedEntryId: null,
-    activeSlot: { kind: 'corner', index: 0 },
+    activeSlot: DEFAULT_ACTIVE_SLOT,
     activeVisibility: 'visible',
-    past: [],
-    future: [],
+    activeSlotByEntryId: {},
+    historyByEntryId: {},
     savedBaselineSnapshot: serializeEntriesSnapshot(entries),
   };
+}
+
+/** Returns the remembered active slot for `entryId` (defaults to Corner 0). */
+export function getEntryActiveSlot(
+  state: CaptureSessionState,
+  entryId: string | null = state.selectedEntryId,
+): AnnotationSlot {
+  if (
+    entryId === null ||
+    !Object.prototype.hasOwnProperty.call(state.activeSlotByEntryId, entryId)
+  ) {
+    return DEFAULT_ACTIVE_SLOT;
+  }
+  return state.activeSlotByEntryId[entryId] ?? DEFAULT_ACTIVE_SLOT;
+}
+
+/** Returns the independent undo/redo stack for `entryId` (default: selected entry). */
+export function getEntryHistory(
+  state: CaptureSessionState,
+  entryId: string | null = state.selectedEntryId,
+): EntryHistoryStack {
+  if (
+    entryId === null ||
+    !Object.prototype.hasOwnProperty.call(state.historyByEntryId, entryId)
+  ) {
+    return EMPTY_HISTORY;
+  }
+  return state.historyByEntryId[entryId] ?? EMPTY_HISTORY;
+}
+
+/** True iff the currently selected image has an undo step available. */
+export function canUndo(state: CaptureSessionState): boolean {
+  return getEntryHistory(state).past.length > 0;
+}
+
+/** True iff the currently selected image has a redo step available. */
+export function canRedo(state: CaptureSessionState): boolean {
+  return getEntryHistory(state).future.length > 0;
 }
 
 /** True iff current `entries` differ from the last saved/exported/imported baseline. */
@@ -130,17 +195,20 @@ export function getSelectedEntry(
   return state.entries.find((e) => e.record.id === state.selectedEntryId) ?? null;
 }
 
-function pushHistory(
+function pushEntryHistory(
   state: CaptureSessionState,
+  entryId: string,
+  beforeEntry: CaptureAnnotationEntry,
+  afterEntry: CaptureAnnotationEntry,
   nextEntries: readonly CaptureAnnotationEntry[],
-  nextSelectedEntryId: string | null = state.selectedEntryId,
   nextActiveSlot: AnnotationSlot = state.activeSlot,
   nextActiveVisibility: PointVisibility = state.activeVisibility,
   recordCursorTransition = false,
 ): CaptureSessionState {
   const step: HistoryStep = {
-    beforeEntries: state.entries,
-    afterEntries: nextEntries,
+    entryId,
+    beforeEntry,
+    afterEntry,
     ...(recordCursorTransition && nextActiveSlot !== state.activeSlot
       ? {
           slotTransition: {
@@ -158,18 +226,24 @@ function pushHistory(
         }
       : {}),
   };
-  const nextPast = [...state.past, step];
+  const currentHistory = getEntryHistory(state, entryId);
+  const nextPast = [...currentHistory.past, step];
   if (nextPast.length > MAX_UNDO_HISTORY) {
     nextPast.shift();
   }
   return {
     ...state,
     entries: nextEntries,
-    selectedEntryId: nextSelectedEntryId,
     activeSlot: nextActiveSlot,
     activeVisibility: nextActiveVisibility,
-    past: nextPast,
-    future: [],
+    activeSlotByEntryId: {
+      ...state.activeSlotByEntryId,
+      [entryId]: nextActiveSlot,
+    },
+    historyByEntryId: {
+      ...state.historyByEntryId,
+      [entryId]: { past: nextPast, future: [] },
+    },
   };
 }
 
@@ -197,14 +271,28 @@ export function selectEntry(
   if (entryId !== null && !state.entries.some((e) => e.record.id === entryId)) {
     return state;
   }
-  return { ...state, selectedEntryId: entryId };
+  return {
+    ...state,
+    selectedEntryId: entryId,
+    activeSlot: getEntryActiveSlot(state, entryId),
+  };
 }
 
 export function setActiveSlot(
   state: CaptureSessionState,
   slot: AnnotationSlot,
 ): CaptureSessionState {
-  return { ...state, activeSlot: slot };
+  if (state.selectedEntryId === null) {
+    return { ...state, activeSlot: slot };
+  }
+  return {
+    ...state,
+    activeSlot: slot,
+    activeSlotByEntryId: {
+      ...state.activeSlotByEntryId,
+      [state.selectedEntryId]: slot,
+    },
+  };
 }
 
 export function setActiveVisibility(
@@ -214,7 +302,10 @@ export function setActiveVisibility(
   return { ...state, activeVisibility: visibility };
 }
 
-/** Adds a new entry matching the session's track (rejects duplicate IDs or wrong track). */
+/**
+ * Adds a new entry matching the session's track (rejects duplicate IDs or wrong track).
+ * Initializes an empty per-image history stack without affecting other entries' histories.
+ */
 export function addEntry(
   state: CaptureSessionState,
   entry: CaptureAnnotationEntry,
@@ -225,15 +316,26 @@ export function addEntry(
   if (state.entries.some((e) => e.record.id === entry.record.id)) {
     return state;
   }
-  return pushHistory(
-    state,
-    [...state.entries, entry],
-    entry.record.id,
-    { kind: 'corner', index: 0 },
-  );
+  return {
+    ...state,
+    entries: [...state.entries, entry],
+    selectedEntryId: entry.record.id,
+    activeSlot: DEFAULT_ACTIVE_SLOT,
+    activeSlotByEntryId: {
+      ...state.activeSlotByEntryId,
+      [entry.record.id]: DEFAULT_ACTIVE_SLOT,
+    },
+    historyByEntryId: {
+      ...state.historyByEntryId,
+      [entry.record.id]: EMPTY_HISTORY,
+    },
+  };
 }
 
-/** Removes an entry by ID, recording history so undo restores it cleanly. */
+/**
+ * Removes an entry by ID and discards only that entry's undo/redo history and
+ * remembered active slot. Other entries and their state are preserved untouched.
+ */
 export function removeEntry(
   state: CaptureSessionState,
   entryId: string,
@@ -248,7 +350,31 @@ export function removeEntry(
     const fallback = nextEntries[Math.min(idx, nextEntries.length - 1)];
     nextSelected = fallback?.record.id ?? null;
   }
-  return pushHistory(state, nextEntries, nextSelected, state.activeSlot);
+  const nextHistoryByEntryId: Record<string, EntryHistoryStack> = {};
+  for (const [id, stack] of Object.entries(state.historyByEntryId)) {
+    if (id !== entryId) {
+      nextHistoryByEntryId[id] = stack;
+    }
+  }
+  const nextActiveSlotByEntryId: Record<string, AnnotationSlot> = {};
+  for (const [id, slot] of Object.entries(state.activeSlotByEntryId)) {
+    if (id !== entryId) {
+      nextActiveSlotByEntryId[id] = slot;
+    }
+  }
+  const nextActiveSlot =
+    nextSelected !== null &&
+    Object.prototype.hasOwnProperty.call(nextActiveSlotByEntryId, nextSelected)
+      ? (nextActiveSlotByEntryId[nextSelected] ?? DEFAULT_ACTIVE_SLOT)
+      : DEFAULT_ACTIVE_SLOT;
+  return {
+    ...state,
+    entries: nextEntries,
+    selectedEntryId: nextSelected,
+    activeSlot: nextActiveSlot,
+    activeSlotByEntryId: nextActiveSlotByEntryId,
+    historyByEntryId: nextHistoryByEntryId,
+  };
 }
 
 function updateSelectedEntry(
@@ -274,10 +400,12 @@ function updateSelectedEntry(
   }
   const nextEntries = [...state.entries];
   nextEntries[idx] = updated;
-  return pushHistory(
+  return pushEntryHistory(
     state,
+    current.record.id,
+    current,
+    updated,
     nextEntries,
-    state.selectedEntryId,
     options?.nextSlot ?? state.activeSlot,
     options?.nextVisibility ?? state.activeVisibility,
     options?.recordCursorTransition ?? false,
@@ -394,6 +522,70 @@ export function setAnnotatedSlot(
   );
 }
 
+/**
+ * Atomically replaces all 4 corner annotations in a single undo step
+ * (used by `Normalize CW Order` so reordering preserves per-corner visibility).
+ */
+export function replaceCorners(
+  state: CaptureSessionState,
+  corners: readonly [
+    AnnotatedPoint,
+    AnnotatedPoint,
+    AnnotatedPoint,
+    AnnotatedPoint,
+  ],
+  updatedAtIso: string,
+): CaptureSessionState {
+  return updateSelectedEntry(state, (entry) => {
+    if (!entry.record.isCubePresent) {
+      return entry;
+    }
+    const normalized: [
+      AnnotatedPoint,
+      AnnotatedPoint,
+      AnnotatedPoint,
+      AnnotatedPoint,
+    ] = [
+      {
+        index: 0,
+        visibility: corners[0].visibility,
+        point:
+          corners[0].visibility === 'occluded' || corners[0].point === null
+            ? null
+            : { x: corners[0].point.x, y: corners[0].point.y },
+      },
+      {
+        index: 1,
+        visibility: corners[1].visibility,
+        point:
+          corners[1].visibility === 'occluded' || corners[1].point === null
+            ? null
+            : { x: corners[1].point.x, y: corners[1].point.y },
+      },
+      {
+        index: 2,
+        visibility: corners[2].visibility,
+        point:
+          corners[2].visibility === 'occluded' || corners[2].point === null
+            ? null
+            : { x: corners[2].point.x, y: corners[2].point.y },
+      },
+      {
+        index: 3,
+        visibility: corners[3].visibility,
+        point:
+          corners[3].visibility === 'occluded' || corners[3].point === null
+            ? null
+            : { x: corners[3].point.x, y: corners[3].point.y },
+      },
+    ];
+    return {
+      record: { ...entry.record, corners: normalized },
+      metadata: { ...entry.metadata, updatedAtIso },
+    };
+  });
+}
+
 /** Toggles whether a cube is present on the active frame (clearing points on negative frames). */
 export function setCubePresent(
   state: CaptureSessionState,
@@ -446,61 +638,95 @@ export function updateEntryMetadata(
 }
 
 /**
- * Undo restores previous `entries` (plus `activeSlot` / `activeVisibility` if the
- * undone action itself moved them via `autoAdvance`). Manual navigation stays
- * outside history and is preserved on normal edits. `selectedEntryId` is
- * preserved whenever the selected entry still exists.
+ * Undo restores the **currently selected** entry's previous snapshot (plus
+ * `activeSlot` / `activeVisibility` if the undone action itself moved them via
+ * `autoAdvance`). Other images and their histories are never touched. Manual
+ * navigation stays outside history and is preserved on normal edits.
  */
 export function undo(state: CaptureSessionState): CaptureSessionState {
-  if (state.past.length === 0) {
+  const entryId = state.selectedEntryId;
+  if (entryId === null) {
     return state;
   }
-  const step = state.past[state.past.length - 1]!;
-  const nextPast = state.past.slice(0, -1);
-  const previousEntries = step.beforeEntries;
-  const stillSelected =
-    state.selectedEntryId !== null &&
-    previousEntries.some((e) => e.record.id === state.selectedEntryId)
-      ? state.selectedEntryId
-      : (previousEntries[0]?.record.id ?? null);
+  const idx = state.entries.findIndex((e) => e.record.id === entryId);
+  if (idx === -1) {
+    return state;
+  }
+  const entryHistory = getEntryHistory(state, entryId);
+  if (entryHistory.past.length === 0) {
+    return state;
+  }
+  const step = entryHistory.past[entryHistory.past.length - 1]!;
+  if (step.entryId !== entryId) {
+    return state;
+  }
+  const nextPast = entryHistory.past.slice(0, -1);
+  const nextEntries = [...state.entries];
+  nextEntries[idx] = step.beforeEntry;
 
+  const nextSlot = step.slotTransition?.before ?? state.activeSlot;
   return {
     ...state,
-    entries: previousEntries,
-    selectedEntryId: stillSelected,
-    activeSlot: step.slotTransition?.before ?? state.activeSlot,
+    entries: nextEntries,
+    activeSlot: nextSlot,
     activeVisibility: step.visibilityTransition?.before ?? state.activeVisibility,
-    past: nextPast,
-    future: [step, ...state.future],
+    activeSlotByEntryId: {
+      ...state.activeSlotByEntryId,
+      [entryId]: nextSlot,
+    },
+    historyByEntryId: {
+      ...state.historyByEntryId,
+      [entryId]: {
+        past: nextPast,
+        future: [step, ...entryHistory.future],
+      },
+    },
   };
 }
 
 /**
- * Redo reapplies undone `entries` (plus `activeSlot` / `activeVisibility` if the
- * redone action itself moved them via `autoAdvance`). `selectedEntryId` is
- * preserved whenever the selected entry still exists.
+ * Redo reapplies the **currently selected** entry's undone snapshot (plus
+ * `activeSlot` / `activeVisibility` if the redone action itself moved them via
+ * `autoAdvance`). Other images and their histories are never touched.
  */
 export function redo(state: CaptureSessionState): CaptureSessionState {
-  if (state.future.length === 0) {
+  const entryId = state.selectedEntryId;
+  if (entryId === null) {
     return state;
   }
-  const step = state.future[0]!;
-  const nextFuture = state.future.slice(1);
-  const nextEntries = step.afterEntries;
-  const stillSelected =
-    state.selectedEntryId !== null &&
-    nextEntries.some((e) => e.record.id === state.selectedEntryId)
-      ? state.selectedEntryId
-      : (nextEntries[0]?.record.id ?? null);
+  const idx = state.entries.findIndex((e) => e.record.id === entryId);
+  if (idx === -1) {
+    return state;
+  }
+  const entryHistory = getEntryHistory(state, entryId);
+  if (entryHistory.future.length === 0) {
+    return state;
+  }
+  const step = entryHistory.future[0]!;
+  if (step.entryId !== entryId) {
+    return state;
+  }
+  const nextFuture = entryHistory.future.slice(1);
+  const nextEntries = [...state.entries];
+  nextEntries[idx] = step.afterEntry;
 
+  const nextSlot = step.slotTransition?.after ?? state.activeSlot;
   return {
     ...state,
     entries: nextEntries,
-    selectedEntryId: stillSelected,
-    activeSlot: step.slotTransition?.after ?? state.activeSlot,
+    activeSlot: nextSlot,
     activeVisibility: step.visibilityTransition?.after ?? state.activeVisibility,
-    past: [...state.past, step],
-    future: nextFuture,
+    activeSlotByEntryId: {
+      ...state.activeSlotByEntryId,
+      [entryId]: nextSlot,
+    },
+    historyByEntryId: {
+      ...state.historyByEntryId,
+      [entryId]: {
+        past: [...entryHistory.past, step],
+        future: nextFuture,
+      },
+    },
   };
 }
 
@@ -548,10 +774,10 @@ export function importCaptureDocument(
       track: doc.track,
       entries: doc.entries,
       selectedEntryId: doc.entries[0]?.record.id ?? null,
-      activeSlot: { kind: 'corner', index: 0 },
+      activeSlot: DEFAULT_ACTIVE_SLOT,
       activeVisibility: 'visible',
-      past: [],
-      future: [],
+      activeSlotByEntryId: {},
+      historyByEntryId: {},
       savedBaselineSnapshot: serializeEntriesSnapshot(doc.entries),
     },
   };
