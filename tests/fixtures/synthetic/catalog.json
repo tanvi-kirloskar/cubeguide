@@ -1,0 +1,170 @@
+{
+  "schemaVersion": 1,
+  "synthetic": true,
+  "disclaimer": "All fixtures in this catalog are deterministically generated synthetic inputs for pre-E1/E2 engineering verification. They do NOT represent real-world camera footage or prove real-world accuracy.",
+  "generator": "tests/fixtures/synthetic/generator.ts",
+  "e1Fixtures": [
+    {
+      "id": "SYN-E1-001",
+      "category": "front-facing",
+      "synthetic": true,
+      "resolution": "320x240",
+      "purpose": "Baseline front-facing square face for detection and corner accuracy.",
+      "expectedProperties": "Axis-aligned square quad [90,50]-[230,50]-[230,190]-[90,190], 9 high-contrast stickers."
+    },
+    {
+      "id": "SYN-E1-002",
+      "category": "perspective",
+      "synthetic": true,
+      "resolution": "320x240",
+      "purpose": "Horizontally foreshortened trapezoid testing perspective quad detection.",
+      "expectedProperties": "Non-rectangular trapezoid [85,42]-[222,66]-[222,174]-[85,198], right edge shorter than left."
+    },
+    {
+      "id": "SYN-E1-003",
+      "category": "perspective",
+      "synthetic": true,
+      "resolution": "320x240",
+      "purpose": "Vertically tilted and skewed quad testing non-square homography fit.",
+      "expectedProperties": "Convex skewed quad [108,48]-[226,62]-[246,194]-[74,180]."
+    },
+    {
+      "id": "SYN-E1-004",
+      "category": "rotation",
+      "synthetic": true,
+      "resolution": "320x240",
+      "purpose": "In-plane rotated cube face (+18 degrees).",
+      "expectedProperties": "Square rotated +18 deg around (160,120), half-size 66 px."
+    },
+    {
+      "id": "SYN-E1-005",
+      "category": "rotation",
+      "synthetic": true,
+      "resolution": "320x240",
+      "purpose": "Diamond-oriented face (+42 degrees) breaking axis-aligned box assumptions.",
+      "expectedProperties": "Square rotated +42 deg around (160,120), half-size 64 px."
+    },
+    {
+      "id": "SYN-E1-006",
+      "category": "lighting",
+      "synthetic": true,
+      "resolution": "320x240",
+      "purpose": "Low-light and compressed-contrast scene testing threshold stability.",
+      "expectedProperties": "Front-facing quad with contrast=0.45 and brightness=-64 over neutral dark background."
+    },
+    {
+      "id": "SYN-E1-007",
+      "category": "lighting",
+      "synthetic": true,
+      "resolution": "320x240",
+      "purpose": "High-contrast scene with specular glare spot across upper-right stickers.",
+      "expectedProperties": "Front-facing quad with contrast=1.25 and radial glare centred at (198,82)."
+    },
+    {
+      "id": "SYN-E1-008",
+      "category": "occlusion",
+      "synthetic": true,
+      "resolution": "320x240",
+      "purpose": "Partial occlusion covering the bottom-right corner and neighbouring stickers.",
+      "expectedProperties": "Occluder rect at x=176, y=138, w=88, h=74 over ground-truth quad."
+    },
+    {
+      "id": "SYN-E1-009",
+      "category": "noise",
+      "synthetic": true,
+      "resolution": "320x240",
+      "purpose": "Seeded pixel noise degrading sticker and outer-face boundaries.",
+      "expectedProperties": "Slightly tilted quad with deterministic uniform noise (seed=20261222, amplitude=28)."
+    },
+    {
+      "id": "SYN-E1-010",
+      "category": "ambiguous-boundary",
+      "synthetic": true,
+      "resolution": "320x240",
+      "purpose": "Low-contrast outer edge beside a bright plain distractor rectangle.",
+      "expectedProperties": "Target quad at left [42,56]-[172,186]; distractor plain rect at x=208, y=58, w=84, h=120."
+    },
+    {
+      "id": "SYN-E1-011",
+      "category": "scale-translation",
+      "synthetic": true,
+      "resolution": "320x240",
+      "purpose": "Smaller (68x68 px) off-centre translated cube face in upper-left quadrant.",
+      "expectedProperties": "Square quad [26,22]-[94,22]-[94,90]-[26,90] with 9 projected ground-truth sticker centres."
+    },
+    {
+      "id": "SYN-E1-012",
+      "category": "blur",
+      "synthetic": true,
+      "resolution": "320x240",
+      "purpose": "Soft-focus / mild blur degradation (deterministic box blur radius=2).",
+      "expectedProperties": "Square rotated +8 deg around (160,120) with separable box blur reducing max edge gradient."
+    },
+    {
+      "id": "SYN-E1-013",
+      "category": "outliers",
+      "synthetic": true,
+      "resolution": "320x240",
+      "purpose": "Three sticker-sized coloured outlier squares placed near a valid face.",
+      "expectedProperties": "Baseline face quad plus 3 isolated coloured outlier squares (red, blue, yellow) outside the face."
+    },
+    {
+      "id": "SYN-E1-014",
+      "category": "stickerless",
+      "synthetic": true,
+      "resolution": "320x240",
+      "purpose": "Stickerless / weak-boundary face with zero dark inter-sticker gaps.",
+      "expectedProperties": "Front-facing quad with borderGapRatio=0 and light neutral background matching stickerless low border contrast."
+    }
+  ],
+  "e2Fixtures": [
+    {
+      "id": "SYN-E2-001",
+      "category": "layout",
+      "synthetic": true,
+      "resolution": "180x180",
+      "purpose": "Standard 9-sticker mixed layout with ideal sRGB primaries.",
+      "expectedProperties": "All 6 cube colours represented across 9 row-major stickers with neutral lighting."
+    },
+    {
+      "id": "SYN-E2-002",
+      "category": "layout",
+      "synthetic": true,
+      "resolution": "180x180",
+      "purpose": "Tight white/yellow separation layout testing common confusion pair.",
+      "expectedProperties": "Alternating white/yellow stickers using reduced chroma separation palette."
+    },
+    {
+      "id": "SYN-E2-003",
+      "category": "layout",
+      "synthetic": true,
+      "resolution": "180x180",
+      "purpose": "Tight red/orange separation layout testing common confusion pair.",
+      "expectedProperties": "Alternating red/orange stickers using reduced hue separation palette."
+    },
+    {
+      "id": "SYN-E2-004",
+      "category": "illumination-shift",
+      "synthetic": true,
+      "resolution": "180x180",
+      "purpose": "Warm tungsten white-balance cast (red boosted, blue attenuated).",
+      "expectedProperties": "Per-channel gain r=1.16, g=1.00, b=0.72 applied to nominal 9-sticker face."
+    },
+    {
+      "id": "SYN-E2-005",
+      "category": "illumination-shift",
+      "synthetic": true,
+      "resolution": "180x180",
+      "purpose": "Cool daylight/fluorescent cast (blue boosted, red attenuated).",
+      "expectedProperties": "Per-channel gain r=0.78, g=0.98, b=1.20 applied to nominal 9-sticker face."
+    },
+    {
+      "id": "SYN-E2-006",
+      "category": "illumination-shift",
+      "synthetic": true,
+      "resolution": "180x180",
+      "purpose": "Horizontal illumination gradient plus glare spot testing median vs mean.",
+      "expectedProperties": "Left-to-right brightness ramp 0.62..1.18 with glare spot at (96,84)."
+    }
+  ]
+}
