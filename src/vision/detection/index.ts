@@ -23,3 +23,6 @@ export interface FaceDetector {
   readonly version: string;
   detect(frame: ImageFrame): DetectionResult;
 }
+
+export * from './image-ops';
+export * from './fixed-roi-detector';
