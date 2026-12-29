@@ -1,0 +1,88 @@
+{
+  "dataset": "CubeGuide",
+  "capture_id": "P1-CAPTURE-002",
+  "captured_with": "phone camera",
+  "capture_environment": "office desk; white desk surface; mixed office/background context",
+  "image_dimensions_px": [
+    1536,
+    1152
+  ],
+  "physical_cube_count": 1,
+  "cube_state_note": "Images appear to show a solved cube; treat all views as one physical cube/session group, not independent cube states.",
+  "review_scope": "Visual suitability review only; no object/sticker annotations have been created.",
+  "images": [
+    {
+      "id": "REC-P1-002-001",
+      "original_filename": "image-1798528201947.jpg",
+      "sha256": "9429b9eb28421e77b7baa10782eee544577f6140872ffb8b846cf4bcad0ca9af",
+      "category": "D02-perspective",
+      "view": "three-face oblique; green top, yellow side, red side",
+      "review": "accepted_primary"
+    },
+    {
+      "id": "REC-P1-002-002",
+      "original_filename": "image-1798528210880.jpg",
+      "sha256": "5565cadabcb852159a5ee43760d66e447cb67036cd027f62462b44c32c4ee277",
+      "category": "D02-perspective",
+      "view": "three-face oblique; orange top, white side, blue side",
+      "review": "accepted_primary"
+    },
+    {
+      "id": "REC-P1-002-003",
+      "original_filename": "image-1798528224433.jpg",
+      "sha256": "01790dc83222724a48a684098c91f94ffe06217feca27099e80386358cb162ef",
+      "category": "D02-perspective",
+      "view": "three-face oblique; yellow top, blue side, red side",
+      "review": "accepted_primary"
+    },
+    {
+      "id": "REC-P1-002-004",
+      "original_filename": "image-1798528347760.jpg",
+      "sha256": "239d0549e2b3b5caf98e0bb9333cca706c935e98a3239c3ab9f99780364a153b",
+      "category": "D01-frontal-variants",
+      "view": "single green face; overhead/steep view; cube small in frame",
+      "review": "accepted_secondary"
+    },
+    {
+      "id": "REC-P1-002-005",
+      "original_filename": "image-1798528358060.jpg",
+      "sha256": "0a586a2b82fe6ee459886229132f6745cd9480d6810c128545ec5d058a9ce004",
+      "category": "D01-frontal-variants",
+      "view": "single red face; overhead/steep view; cube small in frame",
+      "review": "accepted_secondary"
+    },
+    {
+      "id": "REC-P1-002-006",
+      "original_filename": "image-1798528365414.jpg",
+      "sha256": "485ca0032208e543f953ef63e03ad2f952eae5fa1f4a3d2891ad47150503489a",
+      "category": "D02-perspective",
+      "view": "three-face oblique; yellow top, blue side, red side; similar orientation to 003",
+      "review": "accepted_primary"
+    },
+    {
+      "id": "REC-P1-002-007",
+      "original_filename": "image-1798528378619.jpg",
+      "sha256": "6d013973ce2ca2ae960552a6696bcb0d2c801934ee05c0d12826b6e7255cd544",
+      "category": "D01-frontal-variants",
+      "view": "single white face; near-frontal; patterned background",
+      "review": "accepted_secondary"
+    },
+    {
+      "id": "REC-P1-002-008",
+      "original_filename": "image-1798528390713.jpg",
+      "sha256": "d27835dacacbe45a1d5b4bd835a488d07c2e7f2a2f995517b8c73d829c48f059",
+      "category": "D01-frontal-variants",
+      "view": "single blue face; near-frontal; patterned background and wider framing",
+      "review": "accepted_secondary"
+    }
+  ],
+  "limitations": [
+    "One physical cube and one capture session/environment.",
+    "Several images are multiple views of the same cube; keep the entire capture group together when splitting data.",
+    "The primary perspective set contains a repeated/similar yellow-top, blue-side, red-side view (003 and 006).",
+    "Lighting is broadly similar; this is not a lighting-robustness dataset.",
+    "No hand occlusion, motion blur, or video samples in this batch.",
+    "Original image bytes are not yet stored in this repository branch; the SHA-256 values identify the exact uploaded originals awaiting local copy."
+  ],
+  "status": "reviewed; metadata committed; raw image files pending transfer to repository"
+}
