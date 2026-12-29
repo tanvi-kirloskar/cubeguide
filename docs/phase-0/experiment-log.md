@@ -2,7 +2,7 @@
 
 This document records reproducible methodology, conditions, configurations, metrics, failures, and decisions for **E1 (Cube Detection & Tracking)** and **E2 (Sticker Colour Recognition)**.
 
-> **Current status:** No experiments have been executed yet. Do not fill in assumed, simulated, or placeholder pass/fail results.
+> **Current status:** E2-CAL-003 has been executed as an exploratory centre-colour proxy experiment. E1 and production-readiness gates remain unachieved.
 
 ## Provisional Audit Gates
 
@@ -28,7 +28,7 @@ For each run:
 | Run ID | Experiment | Status | Date | Dataset / Fixture ID | Algorithm Version | Decision |
 | --- | --- | --- | --- | --- | --- | --- |
 | — | E1 | Not started | — | — | — | — |
-| — | E2 | Not started | — | — | — | — |
+| E2-CAL-003 | E2 centre-colour calibration | Executed | 2026-12-29 | D01-frontal-calibration/capture-003 | Fixed centre ROI + CIELAB nearest centroid | Inconclusive for E2 readiness |
 
 ## Run Entry Template
 
@@ -64,3 +64,17 @@ Copy this section for each executed experiment run.
 - **Outcome:** pass | fail | inconclusive
 - **Notes / next action:**
 ```
+
+
+### E2-CAL-003 — E2: Six-centre colour calibration baseline
+
+- **Date:** 2026-12-29
+- **Dataset:** `D01-frontal-calibration / capture-003` (18 images; six colours; three conditions per colour)
+- **Method:** Fixed 3.5% centre ROI, median RGB converted to CIELAB (D65), leave-one-image-out nearest class centroid using Delta E 76
+- **Observed result:** 18/18 centre-proxy classifications correct (100.0%) on this small capture set
+- **Decision:** **Inconclusive for E2 readiness.** This does not establish per-sticker, per-face, 54-sticker, independent-subject or live-camera accuracy.
+- **Known limitation:** One physical cube and one capture session; red/orange showed the smallest runner-up separation and red the largest within-class spread.
+- **Raw data:** Kept locally under ignored `local-data/`; only metadata, SHA-256 digests and aggregate results are tracked.
+- **Next action:** Evaluate nine sticker-centre regions on annotated face quads across multiple sessions, devices and lighting conditions.
+
+See [E2-CAL-003 report](../../experiments/e2_colour/calibration/reports/E2-CAL-003-report.md) for the detailed result and limitations.
