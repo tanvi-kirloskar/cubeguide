@@ -151,6 +151,7 @@ def run(repo_root: Path, manifest_path: Path, data_dir: Path, output_dir: Path) 
         for row in measured:
             writer.writerow({
                 "id": row["id"], "filename": row["filename"], "face_colour": row["face_colour"],
+                "capture_condition": row["capture_condition"],
                 "r": row["rgb_median"][0], "g": row["rgb_median"][1], "b": row["rgb_median"][2],
                 "L": row["lab_median"][0], "a": row["lab_median"][1], "b_lab": row["lab_median"][2],
                 "roi_width_px": row["roi_width_px"], "roi_height_px": row["roi_height_px"],
