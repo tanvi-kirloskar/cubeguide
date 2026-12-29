@@ -42,6 +42,12 @@ Review outcome: accepted for baseline experiments, with known limitations (singl
 
 **Pending:** copy the six original, unmodified image files into `datasets/raw/D01-frontal/capture-001/` and record their original filenames, dimensions, hashes, and capture metadata in a manifest. Do not substitute screenshots, montage images, or generated illustrations.
 
+## D02 / D01 variants — Capture 002 (phone, office desk)
+
+Eight uploaded originals were visually reviewed and registered in [`manifests/p1-capture-002.json`](manifests/p1-capture-002.json): four accepted primary three-face perspective views (D02) and four accepted secondary single-face framing/background variants (D01 variants). This is one physical cube and one capture session; keep all eight together for any train/validation/test split. Review is for dataset suitability only; sticker/corner annotations have not been created.
+
+**Raw files pending:** the manifest records original filenames, dimensions, SHA-256 hashes, and review notes. The original image bytes have not yet been copied into this branch. Do not use a contact sheet or re-encoded substitute as the raw dataset.
+
 ## Recommended structure
 
 ```text
