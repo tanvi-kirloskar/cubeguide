@@ -1,0 +1,222 @@
+{
+  "dataset_id": "D01-frontal-calibration",
+  "capture_session": "capture-003",
+  "experiment": "E2 — six-centre colour calibration feasibility baseline",
+  "review_status": "accepted_for_exploratory_calibration_only",
+  "storage_note": "Original JPEGs are intentionally excluded from Git. Store locally under local-data/D01-frontal-calibration/capture-003/.",
+  "capture_notes": [
+    "18 original JPEG photographs supplied by the project owner in this conversation.",
+    "One physical cube and one capture session/environment; images are not independent subjects.",
+    "Three capture conditions per face colour: grey patterned board close, grey patterned board far, and white tabletop close.",
+    "No crops, filters, resizing, recolouring, or synthetic images were applied to the stored originals.",
+    "The experiment samples only a small central image ROI as a proxy for the centre sticker; it does not detect the face or segment all nine stickers.",
+    "Camera model, exposure, white balance, and exact distances were not recorded."
+  ],
+  "limitations": [
+    "Single physical cube and single capture session; no subject-level generalisation claim is possible.",
+    "Fixed centre ROI assumes the cube face is approximately centred in the frame.",
+    "Only the centre sticker of each uniform-colour face is sampled; this is not a 54-sticker classification test.",
+    "No independent validation set; leave-one-image-out results are exploratory and potentially optimistic.",
+    "No motion blur, hand occlusion, camera auto-exposure sweep, or multi-device evaluation."
+  ],
+  "images": [
+    {
+      "id": "D01-C3-WHITE-GREY-BOARD-CLOSE",
+      "filename": "white-grey_board_close.jpg",
+      "face_colour": "white",
+      "capture_condition": "grey_board_close",
+      "width": 1536,
+      "height": 1152,
+      "format": "JPEG",
+      "sha256": "f53ec3a8c08ad42662900ef867159f19ff84eea5a54c49ba6b23c6943d721136",
+      "sampling_roi": "centred 3.5% of image width × 3.5% of image height; exploratory centre-sticker proxy only"
+    },
+    {
+      "id": "D01-C3-BLUE-GREY-BOARD-CLOSE",
+      "filename": "blue-grey_board_close.jpg",
+      "face_colour": "blue",
+      "capture_condition": "grey_board_close",
+      "width": 1536,
+      "height": 1152,
+      "format": "JPEG",
+      "sha256": "bf55b8a8100c57eea6deceab2d3bae3ccc227ab0128e3773d6374dae8f650e73",
+      "sampling_roi": "centred 3.5% of image width × 3.5% of image height; exploratory centre-sticker proxy only"
+    },
+    {
+      "id": "D01-C3-GREEN-GREY-BOARD-CLOSE",
+      "filename": "green-grey_board_close.jpg",
+      "face_colour": "green",
+      "capture_condition": "grey_board_close",
+      "width": 1536,
+      "height": 1152,
+      "format": "JPEG",
+      "sha256": "dae53597c5454e9cb2e921dbcae766af2f9bb5e99079df55778e211576a6f081",
+      "sampling_roi": "centred 3.5% of image width × 3.5% of image height; exploratory centre-sticker proxy only"
+    },
+    {
+      "id": "D01-C3-GREEN-GREY-BOARD-FAR",
+      "filename": "green-grey_board_far.jpg",
+      "face_colour": "green",
+      "capture_condition": "grey_board_far",
+      "width": 1536,
+      "height": 1152,
+      "format": "JPEG",
+      "sha256": "03db626ec261ba370414077c861625d9ecc3a07a0c8eea8073e62d002b09e62f",
+      "sampling_roi": "centred 3.5% of image width × 3.5% of image height; exploratory centre-sticker proxy only"
+    },
+    {
+      "id": "D01-C3-BLUE-GREY-BOARD-FAR",
+      "filename": "blue-grey_board_far.jpg",
+      "face_colour": "blue",
+      "capture_condition": "grey_board_far",
+      "width": 1536,
+      "height": 1152,
+      "format": "JPEG",
+      "sha256": "6fe3024b56c9174eba93a3d5b838198d914cc2de00360f9a92ad404791a156e1",
+      "sampling_roi": "centred 3.5% of image width × 3.5% of image height; exploratory centre-sticker proxy only"
+    },
+    {
+      "id": "D01-C3-WHITE-GREY-BOARD-FAR",
+      "filename": "white-grey_board_far.jpg",
+      "face_colour": "white",
+      "capture_condition": "grey_board_far",
+      "width": 1536,
+      "height": 1152,
+      "format": "JPEG",
+      "sha256": "566a44b60ca29c88caf5666e2aad498fa0e60a55e7eddf1fa7cb5ec26c436bdb",
+      "sampling_roi": "centred 3.5% of image width × 3.5% of image height; exploratory centre-sticker proxy only"
+    },
+    {
+      "id": "D01-C3-WHITE-WHITE-TABLETOP-CLOSE",
+      "filename": "white-white_tabletop_close.jpg",
+      "face_colour": "white",
+      "capture_condition": "white_tabletop_close",
+      "width": 1536,
+      "height": 1152,
+      "format": "JPEG",
+      "sha256": "721af35d31859242541f14071cd9f2e914af39be72dcdb880e42fccb28edde8d",
+      "sampling_roi": "centred 3.5% of image width × 3.5% of image height; exploratory centre-sticker proxy only"
+    },
+    {
+      "id": "D01-C3-BLUE-WHITE-TABLETOP-CLOSE",
+      "filename": "blue-white_tabletop_close.jpg",
+      "face_colour": "blue",
+      "capture_condition": "white_tabletop_close",
+      "width": 1152,
+      "height": 1536,
+      "format": "JPEG",
+      "sha256": "4d4c1ad65d26a70cd10f12592467a5a4cf86ec326fa60710475ea482912244e4",
+      "sampling_roi": "centred 3.5% of image width × 3.5% of image height; exploratory centre-sticker proxy only"
+    },
+    {
+      "id": "D01-C3-GREEN-WHITE-TABLETOP-CLOSE",
+      "filename": "green-white_tabletop_close.jpg",
+      "face_colour": "green",
+      "capture_condition": "white_tabletop_close",
+      "width": 1152,
+      "height": 1536,
+      "format": "JPEG",
+      "sha256": "0d5e23172f8065b3aa5470534e5b5e4acd91475d9a9006a286a90411cd99390b",
+      "sampling_roi": "centred 3.5% of image width × 3.5% of image height; exploratory centre-sticker proxy only"
+    },
+    {
+      "id": "D01-C3-ORANGE-GREY-BOARD-CLOSE",
+      "filename": "orange-grey_board_close.jpg",
+      "face_colour": "orange",
+      "capture_condition": "grey_board_close",
+      "width": 1536,
+      "height": 1152,
+      "format": "JPEG",
+      "sha256": "dd563d83713f4a90965cec8b186ef9689629824cf37dd998167daab2a325cb5e",
+      "sampling_roi": "centred 3.5% of image width × 3.5% of image height; exploratory centre-sticker proxy only"
+    },
+    {
+      "id": "D01-C3-ORANGE-GREY-BOARD-FAR",
+      "filename": "orange-grey_board_far.jpg",
+      "face_colour": "orange",
+      "capture_condition": "grey_board_far",
+      "width": 1536,
+      "height": 1152,
+      "format": "JPEG",
+      "sha256": "a206b3b70f035c361d37ba5e744dda7ab9cdf2df78ac32b88536558fac1ce474",
+      "sampling_roi": "centred 3.5% of image width × 3.5% of image height; exploratory centre-sticker proxy only"
+    },
+    {
+      "id": "D01-C3-YELLOW-GREY-BOARD-CLOSE",
+      "filename": "yellow-grey_board_close.jpg",
+      "face_colour": "yellow",
+      "capture_condition": "grey_board_close",
+      "width": 1536,
+      "height": 1152,
+      "format": "JPEG",
+      "sha256": "851dbb0e7552d7387f2a5425d70c936abcedd17f52d38d2414a7080cbe324bc6",
+      "sampling_roi": "centred 3.5% of image width × 3.5% of image height; exploratory centre-sticker proxy only"
+    },
+    {
+      "id": "D01-C3-YELLOW-GREY-BOARD-FAR",
+      "filename": "yellow-grey_board_far.jpg",
+      "face_colour": "yellow",
+      "capture_condition": "grey_board_far",
+      "width": 1536,
+      "height": 1152,
+      "format": "JPEG",
+      "sha256": "152e5d8ef9f5251e4f61d175122b47508a807ef2e0eecc7ceacc619c4059cc39",
+      "sampling_roi": "centred 3.5% of image width × 3.5% of image height; exploratory centre-sticker proxy only"
+    },
+    {
+      "id": "D01-C3-RED-GREY-BOARD-CLOSE",
+      "filename": "red-grey_board_close.jpg",
+      "face_colour": "red",
+      "capture_condition": "grey_board_close",
+      "width": 1536,
+      "height": 1152,
+      "format": "JPEG",
+      "sha256": "52df7de92982434ec7c1fcecd27b098bac3abedc2b737ac973def7749066537e",
+      "sampling_roi": "centred 3.5% of image width × 3.5% of image height; exploratory centre-sticker proxy only"
+    },
+    {
+      "id": "D01-C3-RED-GREY-BOARD-FAR",
+      "filename": "red-grey_board_far.jpg",
+      "face_colour": "red",
+      "capture_condition": "grey_board_far",
+      "width": 1536,
+      "height": 1152,
+      "format": "JPEG",
+      "sha256": "e929f78e773f0e7a11a8ad21117a3637c4061c3b3ffbb7c93d3256a63bf8cea7",
+      "sampling_roi": "centred 3.5% of image width × 3.5% of image height; exploratory centre-sticker proxy only"
+    },
+    {
+      "id": "D01-C3-RED-WHITE-TABLETOP-CLOSE",
+      "filename": "red-white_tabletop_close.jpg",
+      "face_colour": "red",
+      "capture_condition": "white_tabletop_close",
+      "width": 1536,
+      "height": 1152,
+      "format": "JPEG",
+      "sha256": "c915f4a9feb8ac2d216973ee1d430a4260be4d4d041ee2800784604269722df4",
+      "sampling_roi": "centred 3.5% of image width × 3.5% of image height; exploratory centre-sticker proxy only"
+    },
+    {
+      "id": "D01-C3-ORANGE-WHITE-TABLETOP-CLOSE",
+      "filename": "orange-white_tabletop_close.jpg",
+      "face_colour": "orange",
+      "capture_condition": "white_tabletop_close",
+      "width": 1536,
+      "height": 1152,
+      "format": "JPEG",
+      "sha256": "9b0728a4239b521ba8f8a6002004047fed72ea1881bea2addee2170568845dfc",
+      "sampling_roi": "centred 3.5% of image width × 3.5% of image height; exploratory centre-sticker proxy only"
+    },
+    {
+      "id": "D01-C3-YELLOW-WHITE-TABLETOP-CLOSE",
+      "filename": "yellow-white_tabletop_close.jpg",
+      "face_colour": "yellow",
+      "capture_condition": "white_tabletop_close",
+      "width": 1152,
+      "height": 1536,
+      "format": "JPEG",
+      "sha256": "ca6944bf4c6248f786a060139114728dd426a034088c9ae8d5f9328021a4b350",
+      "sampling_roi": "centred 3.5% of image width × 3.5% of image height; exploratory centre-sticker proxy only"
+    }
+  ]
+}
