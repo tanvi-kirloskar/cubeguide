@@ -11,8 +11,9 @@ const faces: ReadonlyArray<{ id: Face; label: string; hint: string }> = [
   { id: 'down', label: 'Down', hint: 'Tilt the cube to show its bottom face.' },
 ];
 
-const root = document.querySelector<HTMLElement>('#app');
-if (!root) throw new Error('Could not find #app mount element.');
+const rootElement = document.querySelector<HTMLElement>('#app');
+if (!rootElement) throw new Error('Could not find #app mount element.');
+const root: HTMLElement = rootElement;
 let camera: CameraSession | null = null;
 const captures = new Map<Face, string>();
 let activeFace: Face = 'front';
