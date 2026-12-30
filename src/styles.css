@@ -695,7 +695,7 @@ body { background:var(--product-paper); color:var(--product-ink); }
 .annotation-heading h2 { margin:0; font-size:15px; }
 .annotation-heading>span { color:var(--product-green); font:600 10px var(--mono); }
 .annotation-help { max-width:760px; margin:12px 0; color:var(--product-muted); font-size:12px; line-height:1.6; }
-#annotation-canvas { display:block; width:100%; height:auto; max-height:520px; object-fit:contain; border-radius:9px; background:#172019; cursor:crosshair; touch-action:manipulation; }
+#annotation-canvas { display:block; width:100%; max-width:780px; height:auto; aspect-ratio:3 / 2; margin-inline:auto; border-radius:9px; background:#172019; cursor:crosshair; touch-action:manipulation; }
 .annotation-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-top:12px; }
 .annotation-actions>span { margin-right:auto; color:var(--product-muted); font:600 10px var(--mono); }
 .annotation-actions .reset-button { border:1px solid var(--product-line); border-radius:7px; }

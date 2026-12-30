@@ -1,9 +1,16 @@
 import './styles.css';
+import {
+  FaceAnnotationStore,
+  computeContainedRect,
+  mapClientPointToImagePoint,
+  validateFaceQuad,
+  type CubeFaceId,
+  type Rect,
+} from './app/annotation-state';
 import { startCameraSession, describeCameraError, type CameraSession } from './app/camera-session';
-import type { Quad } from './core/types';
 import { decodeCapturedImage, sampleStickerColors, type StickerSamplingResult } from './vision/capture';
 
-type Face = 'front' | 'right' | 'back' | 'left' | 'up' | 'down';
+type Face = CubeFaceId;
 const faces: ReadonlyArray<{ id: Face; label: string; hint: string }> = [
   { id: 'front', label: 'Front', hint: 'Keep this face toward the camera.' },
   { id: 'right', label: 'Right', hint: 'Rotate the whole cube to show its right face.' },
@@ -12,17 +19,16 @@ const faces: ReadonlyArray<{ id: Face; label: string; hint: string }> = [
   { id: 'up', label: 'Up', hint: 'Tilt the cube so its top face is visible.' },
   { id: 'down', label: 'Down', hint: 'Tilt the cube to show its bottom face.' },
 ];
+const faceOrder: readonly Face[] = faces.map((face) => face.id);
 
 const rootElement = document.querySelector<HTMLElement>('#app');
 if (!rootElement) throw new Error('Could not find #app mount element.');
 const root: HTMLElement = rootElement;
 let camera: CameraSession | null = null;
-const captures = new Map<Face, string>();
-const faceQuads = new Map<Face, Quad>();
-const faceSamples = new Map<Face, StickerSamplingResult>();
-let annotationPoints: Array<{ x: number; y: number }> = [];
-let annotationImageRect: { x: number; y: number; width: number; height: number } | null = null;
+const annotationStore = new FaceAnnotationStore();
 let activeFace: Face = 'front';
+let annotationRenderVersion = 0;
+let activeAnnotationImage: { face: Face; source: string; image: HTMLImageElement; rect: Rect } | null = null;
 
 root.innerHTML = `
 <div class="product-shell">
@@ -97,7 +103,7 @@ const stickerResults = root.querySelector<HTMLElement>('#sticker-results')!;
 function renderFaces(): void {
   faceList.replaceChildren();
   for (const face of faces) {
-    const captured = captures.has(face.id);
+    const captured = annotationStore.has(face.id);
     const button = document.createElement('button');
     button.type = 'button';
     button.className = `face-choice${activeFace === face.id ? ' active' : ''}${captured ? ' captured' : ''}`;
@@ -116,7 +122,12 @@ function renderFaces(): void {
     action.className = 'face-choice-action';
     action.textContent = captured ? 'Retake' : 'Select';
     button.append(marker, copy, action);
-    button.addEventListener('click', () => { activeFace = face.id; renderFaces(); updateSelectedFace(); void openAnnotation(face.id); });
+    button.addEventListener('click', () => {
+      activeFace = face.id;
+      renderFaces();
+      updateSelectedFace();
+      openAnnotation(face.id);
+    });
     faceList.append(button);
   }
 }
@@ -128,7 +139,7 @@ function updateSelectedFace(): void {
   root.querySelector('#guide-caption')!.textContent = `FIT THE ${face.label.toUpperCase()} FACE INSIDE THE FRAME`;
 }
 function updateProgress(): void {
-  const count = captures.size;
+  const count = annotationStore.size;
   progressCount.textContent = `${count} / 6`;
   progressFill.style.width = `${count / 6 * 100}%`;
   progressCaption.textContent = count === 6 ? 'All six sides captured' : `${6 - count} ${count === 5 ? 'face' : 'faces'} remaining`;
@@ -167,109 +178,255 @@ function captureFace(): void {
   const context = canvas.getContext('2d');
   if (!context) { cameraError.textContent = 'Could not capture this frame. Please try again.'; cameraError.hidden = false; return; }
   context.drawImage(video, 0, 0, canvas.width, canvas.height);
-  captures.set(activeFace, canvas.toDataURL('image/jpeg', 0.88));
-  faceQuads.delete(activeFace); faceSamples.delete(activeFace);
-  annotationPoints = [];
+  const capturedFace = activeFace;
+  annotationStore.setCapture(capturedFace, canvas.toDataURL('image/jpeg', 0.88));
+  activeAnnotationImage = null;
   updateProgress();
-  const next = faces.find((face) => !captures.has(face.id));
-  if (next) { activeFace = next.id; updateSelectedFace(); renderFaces(); }
+  const next = annotationStore.getFirstUncaptured(faceOrder);
+  if (next) { activeFace = next; updateSelectedFace(); renderFaces(); }
   else { summaryCopy.textContent = 'All six views captured. Mark each face boundary to measure its nine sticker colours.'; }
-  void openAnnotation(activeFace);
+  openAnnotation(activeFace);
 }
 function resetScan(): void {
-  captures.clear(); faceQuads.clear(); faceSamples.clear(); annotationPoints = [];
-  annotationPanel.hidden = true; stickerResults.replaceChildren();
-  activeFace = 'front'; updateSelectedFace(); updateProgress();
+  annotationStore.resetAll();
+  annotationRenderVersion += 1;
+  activeAnnotationImage = null;
+  annotationContext.clearRect(0, 0, annotationCanvas.width, annotationCanvas.height);
+  annotationPanel.hidden = true;
+  annotationFaceLabel.textContent = '';
+  annotationProgress.textContent = '0 of 4 corners marked';
+  undoCornerButton.disabled = true;
+  clearCornersButton.disabled = true;
+  sampleFaceButton.disabled = true;
+  samplingStatus.textContent = 'Choose a captured face to begin.';
+  stickerResults.replaceChildren();
+  activeFace = 'front';
+  updateSelectedFace();
+  updateProgress();
 }
 
+function renderStickerResults(result: StickerSamplingResult | null): void {
+  stickerResults.replaceChildren();
+  if (!result || result.status !== 'sampled') return;
+  for (const sample of result.samples) {
+    const tile = document.createElement('div');
+    tile.className = 'sticker-result';
+    const swatch = document.createElement('span');
+    swatch.className = 'sticker-swatch';
+    const r = Math.round(sample.rgb.r);
+    const g = Math.round(sample.rgb.g);
+    const b = Math.round(sample.rgb.b);
+    swatch.style.backgroundColor = `rgb(${r}, ${g}, ${b})`;
+    const label = document.createElement('small');
+    label.textContent = `${sample.stickerIndex + 1}: ${r}, ${g}, ${b}`;
+    tile.append(swatch, label);
+    stickerResults.append(tile);
+  }
+}
 
-async function openAnnotation(face: Face): Promise<void> {
-  const source = captures.get(face);
-  if (!source) { annotationPanel.hidden = true; return; }
+function syncAnnotationControls(face: Face): void {
+  const record = annotationStore.get(face);
+  if (!record) {
+    annotationPanel.hidden = true;
+    annotationFaceLabel.textContent = '';
+    annotationProgress.textContent = '0 of 4 corners marked';
+    undoCornerButton.disabled = true;
+    clearCornersButton.disabled = true;
+    sampleFaceButton.disabled = true;
+    samplingStatus.textContent = 'Choose a captured face to begin.';
+    renderStickerResults(null);
+    return;
+  }
+
   annotationPanel.hidden = false;
-  annotationFaceLabel.textContent = faces.find((item) => item.id === face)!.label + ' face';
-  annotationPoints = faceQuads.has(face) ? [...faceQuads.get(face)!] : [];
-  samplingStatus.textContent = faceSamples.has(face) ? 'Measurements are available below. Mark again to replace them.' : 'Mark the four corners in the required order.';
-  renderAnnotation(source);
+  annotationFaceLabel.textContent = `${faces.find((item) => item.id === face)!.label} face`;
+  annotationProgress.textContent = `${record.points.length} of 4 corners marked`;
+  undoCornerButton.disabled = record.points.length === 0;
+  clearCornersButton.disabled = record.points.length === 0;
+  sampleFaceButton.disabled = record.points.length !== 4;
+  samplingStatus.textContent = record.statusMessage;
+  renderStickerResults(record.samplingResult);
 }
-function renderAnnotation(source: string): void {
+
+function drawAnnotationFrame(
+  image: HTMLImageElement,
+  rect: Rect,
+  points: ReadonlyArray<{ x: number; y: number }>,
+): void {
+  const ctx = annotationContext;
+  ctx.clearRect(0, 0, annotationCanvas.width, annotationCanvas.height);
+  ctx.fillStyle = '#172019';
+  ctx.fillRect(0, 0, annotationCanvas.width, annotationCanvas.height);
+  ctx.drawImage(image, rect.x, rect.y, rect.width, rect.height);
+  if (points.length === 0) return;
+
+  const scaleX = rect.width / image.naturalWidth;
+  const scaleY = rect.height / image.naturalHeight;
+  ctx.strokeStyle = '#d9e7a7';
+  ctx.lineWidth = 4;
+  ctx.fillStyle = '#d9e7a7';
+  ctx.beginPath();
+  points.forEach((point, index) => {
+    const px = rect.x + point.x * scaleX;
+    const py = rect.y + point.y * scaleY;
+    if (index === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  });
+  if (points.length === 4) ctx.closePath();
+  ctx.stroke();
+
+  points.forEach((point, index) => {
+    const px = rect.x + point.x * scaleX;
+    const py = rect.y + point.y * scaleY;
+    ctx.beginPath();
+    ctx.arc(px, py, 13, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#203027';
+    ctx.font = 'bold 15px system-ui';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(index + 1), px, py);
+    ctx.fillStyle = '#d9e7a7';
+  });
+}
+
+function openAnnotation(face: Face): void {
+  const record = annotationStore.get(face);
+  annotationRenderVersion += 1;
+  syncAnnotationControls(face);
+  if (!record) {
+    activeAnnotationImage = null;
+    annotationContext.clearRect(0, 0, annotationCanvas.width, annotationCanvas.height);
+    return;
+  }
+
+  if (
+    activeAnnotationImage &&
+    activeAnnotationImage.face === face &&
+    activeAnnotationImage.source === record.source
+  ) {
+    drawAnnotationFrame(activeAnnotationImage.image, activeAnnotationImage.rect, record.points);
+    return;
+  }
+
+  activeAnnotationImage = null;
+  annotationContext.clearRect(0, 0, annotationCanvas.width, annotationCanvas.height);
+  annotationContext.fillStyle = '#172019';
+  annotationContext.fillRect(0, 0, annotationCanvas.width, annotationCanvas.height);
+
+  const renderVersion = annotationRenderVersion;
+  const targetFace = face;
+  const targetSource = record.source;
   const image = new Image();
   image.onload = () => {
-    const ctx = annotationContext;
-    ctx.clearRect(0, 0, annotationCanvas.width, annotationCanvas.height);
-    ctx.fillStyle = '#172019'; ctx.fillRect(0, 0, annotationCanvas.width, annotationCanvas.height);
-    const scale = Math.min(annotationCanvas.width / image.naturalWidth, annotationCanvas.height / image.naturalHeight);
-    const width = image.naturalWidth * scale; const height = image.naturalHeight * scale;
-    const x = (annotationCanvas.width - width) / 2; const y = (annotationCanvas.height - height) / 2;
-    annotationImageRect = { x, y, width, height };
-    ctx.drawImage(image, x, y, width, height);
-    if (annotationPoints.length) {
-      ctx.strokeStyle = '#d9e7a7'; ctx.lineWidth = 4; ctx.fillStyle = '#d9e7a7';
-      ctx.beginPath();
-      annotationPoints.forEach((point, index) => {
-        const px = x + point.x * scale; const py = y + point.y * scale;
-        if (index === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      });
-      if (annotationPoints.length === 4) ctx.closePath();
-      ctx.stroke();
-      annotationPoints.forEach((point, index) => {
-        const px = x + point.x * scale; const py = y + point.y * scale;
-        ctx.beginPath(); ctx.arc(px, py, 13, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = '#203027'; ctx.font = 'bold 15px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText(String(index + 1), px, py); ctx.fillStyle = '#d9e7a7';
-      });
-    }
-    annotationProgress.textContent = annotationPoints.length + ' of 4 corners marked';
-    undoCornerButton.disabled = annotationPoints.length === 0;
-    clearCornersButton.disabled = annotationPoints.length === 0;
-    sampleFaceButton.disabled = annotationPoints.length !== 4;
+    if (renderVersion !== annotationRenderVersion) return;
+    if (activeFace !== targetFace) return;
+    const current = annotationStore.get(targetFace);
+    if (!current || current.source !== targetSource) return;
+
+    const rect = computeContainedRect(
+      annotationCanvas.width,
+      annotationCanvas.height,
+      image.naturalWidth,
+      image.naturalHeight,
+    );
+    if (!rect) return;
+
+    activeAnnotationImage = { face: targetFace, source: targetSource, image, rect };
+    drawAnnotationFrame(image, rect, current.points);
   };
-  image.src = source;
+  image.onerror = () => {
+    if (renderVersion !== annotationRenderVersion) return;
+    if (activeFace !== targetFace) return;
+    const current = annotationStore.get(targetFace);
+    if (!current || current.source !== targetSource) return;
+    activeAnnotationImage = null;
+    samplingStatus.textContent = 'Could not display the captured face image. Retake this face and try again.';
+  };
+  image.src = targetSource;
 }
+
 annotationCanvas.addEventListener('click', (event) => {
-  if (!annotationImageRect || annotationPoints.length >= 4) return;
+  const loaded = activeAnnotationImage;
+  if (!loaded || loaded.face !== activeFace) return;
+  const current = annotationStore.get(activeFace);
+  if (!current || current.source !== loaded.source || current.points.length >= 4) return;
+
   const bounds = annotationCanvas.getBoundingClientRect();
-  const x = (event.clientX - bounds.left) * annotationCanvas.width / bounds.width;
-  const y = (event.clientY - bounds.top) * annotationCanvas.height / bounds.height;
-  const rect = annotationImageRect;
-  if (x < rect.x || x > rect.x + rect.width || y < rect.y || y > rect.y + rect.height) return;
-  const source = captures.get(activeFace); if (!source) return;
-  const image = new Image();
-  image.onload = () => {
-    annotationPoints.push({ x: (x - rect.x) / rect.width * image.naturalWidth, y: (y - rect.y) / rect.height * image.naturalHeight });
-    faceQuads.delete(activeFace); faceSamples.delete(activeFace);
-    samplingStatus.textContent = 'Corner recorded. Continue clockwise around the face.';
-    renderAnnotation(source);
-  };
-  image.src = source;
+  const mapped = mapClientPointToImagePoint({
+    clientX: event.clientX,
+    clientY: event.clientY,
+    canvasBounds: { left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height },
+    canvasBitmapSize: { width: annotationCanvas.width, height: annotationCanvas.height },
+    imageRect: loaded.rect,
+    imageSize: { width: loaded.image.naturalWidth, height: loaded.image.naturalHeight },
+  });
+  if (!mapped) return;
+
+  const updated = annotationStore.addPoint(activeFace, loaded.source, mapped);
+  if (!updated) return;
+  syncAnnotationControls(activeFace);
+  drawAnnotationFrame(loaded.image, loaded.rect, updated.points);
 });
-undoCornerButton.addEventListener('click', () => { annotationPoints.pop(); const source = captures.get(activeFace); if (source) renderAnnotation(source); });
-clearCornersButton.addEventListener('click', () => { annotationPoints = []; const source = captures.get(activeFace); if (source) renderAnnotation(source); });
-sampleFaceButton.addEventListener('click', async () => {
-  if (annotationPoints.length !== 4) return;
-  const source = captures.get(activeFace); if (!source) return;
-  const quad: Quad = [annotationPoints[0]!, annotationPoints[1]!, annotationPoints[2]!, annotationPoints[3]!];
-  try {
-    const frame = await decodeCapturedImage(source, performance.now());
-    const result = sampleStickerColors(frame, quad, frame.timestampMs);
-    if (result.status !== 'sampled') {
-      samplingStatus.textContent = result.message ?? 'Could not sample all nine stickers. Adjust the corners and try again.';
+
+undoCornerButton.addEventListener('click', () => {
+  const updated = annotationStore.undoPoint(activeFace);
+  if (!updated) return;
+  syncAnnotationControls(activeFace);
+  if (
+    activeAnnotationImage &&
+    activeAnnotationImage.face === activeFace &&
+    activeAnnotationImage.source === updated.source
+  ) {
+    drawAnnotationFrame(activeAnnotationImage.image, activeAnnotationImage.rect, updated.points);
+  }
+});
+
+clearCornersButton.addEventListener('click', () => {
+  const updated = annotationStore.clearPoints(activeFace);
+  if (!updated) return;
+  syncAnnotationControls(activeFace);
+  if (
+    activeAnnotationImage &&
+    activeAnnotationImage.face === activeFace &&
+    activeAnnotationImage.source === updated.source
+  ) {
+    drawAnnotationFrame(activeAnnotationImage.image, activeAnnotationImage.rect, updated.points);
+  }
+});
+
+sampleFaceButton.addEventListener('click', () => {
+  void (async () => {
+    const currentFace = activeFace;
+    const record = annotationStore.get(currentFace);
+    if (!record) return;
+
+    const validation = validateFaceQuad(record.points);
+    if (!validation.valid) {
+      annotationStore.setValidationFailure(currentFace, validation.message);
+      if (activeFace === currentFace) syncAnnotationControls(currentFace);
       return;
     }
-    faceQuads.set(activeFace, quad); faceSamples.set(activeFace, result);
-    samplingStatus.textContent = 'Measured 9 sticker regions. These are raw RGB measurements, not colour classifications.';
-    stickerResults.replaceChildren();
-    result.samples.forEach((sample) => {
-      const tile = document.createElement('div'); tile.className = 'sticker-result';
-      const swatch = document.createElement('span'); swatch.className = 'sticker-swatch';
-      swatch.style.backgroundColor = 'rgb(' + sample.rgb.r + ', ' + sample.rgb.g + ', ' + sample.rgb.b + ')';
-      const label = document.createElement('small');
-      label.textContent = (sample.stickerIndex + 1) + ': ' + Math.round(sample.rgb.r) + ', ' + Math.round(sample.rgb.g) + ', ' + Math.round(sample.rgb.b);
-      tile.append(swatch, label); stickerResults.append(tile);
-    });
-  } catch (error) {
-    samplingStatus.textContent = error instanceof Error ? error.message : 'Sticker sampling failed.';
-  }
+
+    const ticket = annotationStore.beginSampling(currentFace, validation.quad);
+    if (!ticket) return;
+    syncAnnotationControls(currentFace);
+
+    try {
+      const frame = await decodeCapturedImage(ticket.source, performance.now());
+      const result = sampleStickerColors(frame, ticket.quad, frame.timestampMs);
+      const committed = annotationStore.commitSamplingResult(ticket, result);
+      if (committed && activeFace === ticket.face && annotationStore.get(ticket.face)?.source === ticket.source) {
+        syncAnnotationControls(ticket.face);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Sticker sampling failed.';
+      const committed = annotationStore.commitSamplingError(ticket, message);
+      if (committed && activeFace === ticket.face && annotationStore.get(ticket.face)?.source === ticket.source) {
+        syncAnnotationControls(ticket.face);
+      }
+    }
+  })();
 });
 
 cameraToggle.addEventListener('click', () => void toggleCamera());
