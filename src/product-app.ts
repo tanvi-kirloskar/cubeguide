@@ -3,8 +3,10 @@ import {
   FaceAnnotationStore,
   computeContainedRect,
   mapClientPointToImagePoint,
+  scaleQuad,
   validateFaceQuad,
   type CubeFaceId,
+  type ImageSize,
   type Rect,
 } from './app/annotation-state';
 import { startCameraSession, describeCameraError, type CameraSession } from './app/camera-session';
@@ -18,20 +20,27 @@ import { decodeCapturedImage, sampleStickerColors, type StickerSamplingResult } 
 import { createCubeFaceDetector, type ImageFrame } from './vision/detection';
 
 type Face = CubeFaceId;
-const faces: ReadonlyArray<{ id: Face; label: string; hint: string }> = [
-  { id: 'front', label: 'Front', hint: 'Keep this face toward the camera.' },
-  { id: 'right', label: 'Right', hint: 'Rotate the whole cube to show its right face.' },
-  { id: 'back', label: 'Back', hint: 'Turn the cube around to show the opposite face.' },
-  { id: 'left', label: 'Left', hint: 'Rotate the cube to show its left face.' },
-  { id: 'up', label: 'Up', hint: 'Tilt the cube so its top face is visible.' },
-  { id: 'down', label: 'Down', hint: 'Tilt the cube to show its bottom face.' },
+const faces: ReadonlyArray<{ id: Face; label: string; short: string; hint: string }> = [
+  { id: 'front', label: 'Front', short: 'F', hint: 'Hold the Front face straight toward the camera with its top edge up.' },
+  { id: 'right', label: 'Right', short: 'R', hint: 'From Front, rotate the cube 90° left to show Right (keep top edge up).' },
+  { id: 'back', label: 'Back', short: 'B', hint: 'From Front, rotate the cube 180° left/right to show Back (keep top edge up).' },
+  { id: 'left', label: 'Left', short: 'L', hint: 'From Front, rotate the cube 90° right to show Left (keep top edge up).' },
+  { id: 'up', label: 'Up', short: 'U', hint: 'From Front, tilt the cube forward 90° so Up faces you (Back edge at top).' },
+  { id: 'down', label: 'Down', short: 'D', hint: 'From Front, tilt the cube backward 90° so Down faces you (Front edge at top).' },
 ];
 const faceOrder: readonly Face[] = faces.map((face) => face.id);
 
 const rootElement = document.querySelector<HTMLElement>('#app');
 if (!rootElement) throw new Error('Could not find #app mount element.');
 const root: HTMLElement = rootElement;
+const MAX_SUGGESTION_AGE_MS = 1000;
 let camera: CameraSession | null = null;
+let latestLiveDetection: {
+  result: DetectionResult;
+  frameSize: ImageSize;
+  videoSize: ImageSize;
+  receivedAtMs: number;
+} | null = null;
 const faceDetector = createCubeFaceDetector();
 const captureBufferCanvas = document.createElement('canvas');
 const captureBufferContext = captureBufferCanvas.getContext('2d', { willReadFrequently: true });
@@ -49,7 +58,7 @@ root.innerHTML = `
   <main class="product-main">
     <section class="welcome-row">
       <div><p class="product-eyebrow">YOUR CUBE. YOUR CAMERA. YOUR GUIDE.</p><h1>Let’s get your cube<br><em>into focus.</em></h1><p class="welcome-copy">Capture all six sides of your cube. CubeGuide will use those views as the starting point for your guided solve.</p></div>
-      <div class="progress-panel"><div class="progress-heading"><span>SCAN PROGRESS</span><strong id="progress-count">0 / 6</strong></div><div class="progress-rail"><div id="progress-fill"></div></div><p id="progress-caption">Six faces to go</p></div>
+      <div class="progress-panel"><div class="progress-heading"><span>SCAN PROGRESS</span><strong id="progress-count">0 / 6</strong></div><div class="progress-rail"><div id="progress-fill"></div></div><p id="progress-caption">Six faces to go</p><p id="sampled-caption" class="progress-sub">Sampled: 0 / 6</p></div>
     </section>
     <section class="scan-layout">
       <div class="camera-panel">
@@ -85,6 +94,14 @@ root.innerHTML = `
       <p id="sampling-status" class="sampling-status" aria-live="polite">Choose a captured face to begin.</p>
       <div id="sticker-results" class="sticker-results" aria-label="Sticker colour measurements"></div>
     </section>
+    <section class="net-panel" id="net-panel" aria-label="Six-face review net">
+      <div class="net-heading">
+        <div><span class="step-index">04</span><h2>Six-face review net</h2></div>
+        <span id="net-progress" class="net-progress">0 / 6 sampled</span>
+      </div>
+      <p id="net-status" class="net-status">Sample all six faces to complete the snapshot (0 / 6 sampled). Raw uncalibrated RGB swatches — colour classification is not enabled yet.</p>
+      <div id="cube-net" class="cube-net"></div>
+    </section>
     <footer class="product-footer"><span>CubeGuide · Guided scan prototype</span><span>Automatic colour recognition is not enabled yet.</span></footer>
   </main>
 </div>`;
@@ -106,9 +123,13 @@ const selectedHint = root.querySelector<HTMLElement>('#selected-face-hint')!;
 const progressCount = root.querySelector<HTMLElement>('#progress-count')!;
 const progressFill = root.querySelector<HTMLElement>('#progress-fill')!;
 const progressCaption = root.querySelector<HTMLElement>('#progress-caption')!;
+const sampledCaption = root.querySelector<HTMLElement>('#sampled-caption')!;
 const summaryTitle = root.querySelector<HTMLElement>('#summary-title')!;
 const summaryCopy = root.querySelector<HTMLElement>('#summary-copy')!;
 const resetButton = root.querySelector<HTMLButtonElement>('#reset-button')!;
+const netProgress = root.querySelector<HTMLElement>('#net-progress')!;
+const netStatus = root.querySelector<HTMLElement>('#net-status')!;
+const cubeNet = root.querySelector<HTMLElement>('#cube-net')!;
 const annotationPanel = root.querySelector<HTMLElement>('#annotation-panel')!;
 const annotationCanvas = root.querySelector<HTMLCanvasElement>('#annotation-canvas')!;
 const annotationContext = annotationCanvas.getContext('2d')!;
@@ -123,32 +144,101 @@ const stickerResults = root.querySelector<HTMLElement>('#sticker-results')!;
 function renderFaces(): void {
   faceList.replaceChildren();
   for (const face of faces) {
-    const captured = annotationStore.has(face.id);
+    const readiness = annotationStore.getReadiness(face.id);
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = `face-choice${activeFace === face.id ? ' active' : ''}${captured ? ' captured' : ''}`;
+    button.className = `face-choice${activeFace === face.id ? ' active' : ''}${readiness === 'sampled' ? ' sampled' : readiness === 'captured' ? ' captured' : ''}`;
     button.setAttribute('aria-pressed', String(activeFace === face.id));
     const marker = document.createElement('span');
     marker.className = 'face-choice-marker';
-    marker.textContent = captured ? '✓' : face.label.slice(0, 1);
+    marker.textContent = readiness === 'sampled' ? '✓' : readiness === 'captured' ? '•' : face.short;
     const copy = document.createElement('span');
     copy.className = 'face-choice-copy';
     const title = document.createElement('strong');
     title.textContent = face.label;
     const state = document.createElement('small');
-    state.textContent = captured ? 'Captured' : activeFace === face.id ? 'Ready to capture' : 'Not captured';
+    state.textContent =
+      readiness === 'sampled'
+        ? 'Sampled'
+        : readiness === 'captured'
+          ? 'Needs corners'
+          : activeFace === face.id
+            ? 'Ready to capture'
+            : 'Not captured';
     copy.append(title, state);
     const action = document.createElement('span');
     action.className = 'face-choice-action';
-    action.textContent = captured ? 'Retake' : 'Select';
+    action.textContent =
+      readiness === 'sampled' ? 'Review' : readiness === 'captured' ? 'Annotate' : 'Select';
     button.append(marker, copy, action);
     button.addEventListener('click', () => {
       activeFace = face.id;
       renderFaces();
       updateSelectedFace();
       openAnnotation(face.id);
+      renderCubeNet();
     });
     faceList.append(button);
+  }
+}
+function renderCubeNet(): void {
+  const snapshot = annotationStore.buildSixFaceScanSnapshot();
+  netProgress.textContent = `${snapshot.sampledCount} / 6 sampled`;
+  netStatus.textContent = snapshot.complete
+    ? 'All six faces sampled (54 raw RGB measurements ready for colour calibration). Raw uncalibrated RGB swatches — colour classification is not enabled yet.'
+    : `Sample all six faces to complete the snapshot (${snapshot.sampledCount} / 6 sampled). Raw uncalibrated RGB swatches — colour classification is not enabled yet.`;
+
+  cubeNet.replaceChildren();
+  const netOrder: readonly Face[] = ['up', 'left', 'front', 'right', 'back', 'down'];
+  for (const faceId of netOrder) {
+    const meta = faces.find((item) => item.id === faceId)!;
+    const record = annotationStore.get(faceId);
+    const readiness = annotationStore.getReadiness(faceId);
+    const tile = document.createElement('button');
+    tile.type = 'button';
+    tile.className = `net-face net-face-${faceId} is-${readiness}${activeFace === faceId ? ' is-active' : ''}`;
+    tile.setAttribute(
+      'aria-label',
+      `${meta.label} face — ${readiness === 'sampled' ? 'sampled' : readiness === 'captured' ? 'needs corners' : 'not captured'}`,
+    );
+    const header = document.createElement('div');
+    header.className = 'net-face-header';
+    const label = document.createElement('strong');
+    label.textContent = `${meta.short} · ${meta.label}`;
+    const state = document.createElement('span');
+    state.textContent =
+      readiness === 'sampled' ? 'Sampled' : readiness === 'captured' ? 'Corners' : 'Empty';
+    header.append(label, state);
+
+    const grid = document.createElement('div');
+    grid.className = 'net-mini-grid';
+    const samples =
+      readiness === 'sampled' && record?.samplingResult?.status === 'sampled'
+        ? record.samplingResult.samples
+        : null;
+    for (let i = 0; i < 9; i += 1) {
+      const cell = document.createElement('span');
+      cell.className = 'net-mini-cell';
+      const sample = samples?.[i];
+      if (sample) {
+        const r = Math.round(sample.rgb.r);
+        const g = Math.round(sample.rgb.g);
+        const b = Math.round(sample.rgb.b);
+        cell.style.backgroundColor = `rgb(${r}, ${g}, ${b})`;
+        cell.title = `${meta.label} #${i + 1}: RGB(${r}, ${g}, ${b})`;
+      }
+      grid.append(cell);
+    }
+
+    tile.append(header, grid);
+    tile.addEventListener('click', () => {
+      activeFace = faceId;
+      renderFaces();
+      updateSelectedFace();
+      openAnnotation(faceId);
+      renderCubeNet();
+    });
+    cubeNet.append(tile);
   }
 }
 function updateSelectedFace(): void {
@@ -159,14 +249,24 @@ function updateSelectedFace(): void {
   root.querySelector('#guide-caption')!.textContent = `FIT THE ${face.label.toUpperCase()} FACE INSIDE THE FRAME`;
 }
 function updateProgress(): void {
-  const count = annotationStore.size;
+  const count = annotationStore.capturedCount;
+  const sampled = annotationStore.sampledCount;
   progressCount.textContent = `${count} / 6`;
   progressFill.style.width = `${count / 6 * 100}%`;
   progressCaption.textContent = count === 6 ? 'All six sides captured' : `${6 - count} ${count === 5 ? 'face' : 'faces'} remaining`;
-  summaryTitle.textContent = count ? `${count} of 6 faces captured` : 'No faces captured yet';
-  summaryCopy.textContent = count === 6 ? 'All six views are ready for the next processing milestone.' : count ? 'Captured frames are held in memory for this session only.' : 'Your captured sides will appear here.';
+  sampledCaption.textContent = `Sampled: ${sampled} / 6`;
+  summaryTitle.textContent = count ? `${count} of 6 faces captured · ${sampled} sampled` : 'No faces captured yet';
+  summaryCopy.textContent =
+    sampled === 6
+      ? 'All six views are sampled and ready for colour calibration.'
+      : count === 6
+        ? 'All six views captured. Mark and sample each face boundary below.'
+        : count
+          ? 'Captured frames are held in memory for this session only.'
+          : 'Your captured sides will appear here.';
   resetButton.disabled = count === 0;
   renderFaces();
+  renderCubeNet();
 }
 function clearDetectionOverlay(): void {
   if (!detectionOverlayContext) return;
@@ -302,6 +402,16 @@ const liveDetection = new LiveDetectionController({
   detect: (frame) => faceDetector.detect(frame),
   onResult: (result, frameSize) => {
     if (!camera) return;
+    if (result.status === 'detected' && result.quad && frameSize && video.videoWidth > 0 && video.videoHeight > 0) {
+      latestLiveDetection = {
+        result,
+        frameSize,
+        videoSize: { width: video.videoWidth, height: video.videoHeight },
+        receivedAtMs: performance.now(),
+      };
+    } else {
+      latestLiveDetection = null;
+    }
     updateDetectionUi(result, frameSize);
   },
 });
@@ -310,6 +420,7 @@ async function toggleCamera(): Promise<void> {
   cameraError.hidden = true;
   if (camera) {
     liveDetection.stop();
+    latestLiveDetection = null;
     camera.stop(); camera = null;
     setDetectionIdle();
     cameraToggle.textContent = 'Start camera';
@@ -322,6 +433,7 @@ async function toggleCamera(): Promise<void> {
   cameraToggle.disabled = true; cameraToggle.textContent = 'Starting…';
   try {
     camera = await startCameraSession({ video });
+    latestLiveDetection = null;
     cameraEmpty.hidden = true;
     cameraToggle.textContent = 'Stop camera'; cameraToggle.disabled = false;
     captureButton.disabled = false;
@@ -333,6 +445,7 @@ async function toggleCamera(): Promise<void> {
     liveDetection.start();
   } catch (error) {
     liveDetection.stop();
+    latestLiveDetection = null;
     setDetectionIdle();
     cameraError.textContent = describeCameraError(error); cameraError.hidden = false;
     cameraToggle.textContent = 'Try camera again'; cameraToggle.disabled = false;
@@ -346,11 +459,32 @@ function captureFace(): void {
   if (!context) { cameraError.textContent = 'Could not capture this frame. Please try again.'; cameraError.hidden = false; return; }
   context.drawImage(video, 0, 0, canvas.width, canvas.height);
   const capturedFace = activeFace;
-  annotationStore.setCapture(capturedFace, canvas.toDataURL('image/jpeg', 0.88));
+  const freshDetection =
+    latestLiveDetection !== null &&
+    latestLiveDetection.result.status === 'detected' &&
+    latestLiveDetection.result.quad !== null &&
+    performance.now() - latestLiveDetection.receivedAtMs <= MAX_SUGGESTION_AGE_MS &&
+    latestLiveDetection.videoSize.width === canvas.width &&
+    latestLiveDetection.videoSize.height === canvas.height
+      ? latestLiveDetection
+      : null;
+  const suggestedQuad = freshDetection
+    ? scaleQuad(
+        freshDetection.result.quad!,
+        freshDetection.frameSize,
+        { width: canvas.width, height: canvas.height },
+      )
+    : null;
+  annotationStore.setCapture(
+    capturedFace,
+    canvas.toDataURL('image/jpeg', 0.88),
+    suggestedQuad,
+    { width: canvas.width, height: canvas.height },
+  );
   activeAnnotationImage = null;
   updateProgress();
   const next = annotationStore.getFirstUncaptured(faceOrder);
-  if (next) { activeFace = next; updateSelectedFace(); renderFaces(); }
+  if (next) { activeFace = next; updateSelectedFace(); renderFaces(); renderCubeNet(); }
   else { summaryCopy.textContent = 'All six views captured. Mark each face boundary to measure its nine sticker colours.'; }
   openAnnotation(activeFace);
 }
@@ -540,6 +674,7 @@ undoCornerButton.addEventListener('click', () => {
   const updated = annotationStore.undoPoint(activeFace);
   if (!updated) return;
   syncAnnotationControls(activeFace);
+  updateProgress();
   if (
     activeAnnotationImage &&
     activeAnnotationImage.face === activeFace &&
@@ -553,6 +688,7 @@ clearCornersButton.addEventListener('click', () => {
   const updated = annotationStore.clearPoints(activeFace);
   if (!updated) return;
   syncAnnotationControls(activeFace);
+  updateProgress();
   if (
     activeAnnotationImage &&
     activeAnnotationImage.face === activeFace &&
@@ -572,12 +708,14 @@ sampleFaceButton.addEventListener('click', () => {
     if (!validation.valid) {
       annotationStore.setValidationFailure(currentFace, validation.message);
       if (activeFace === currentFace) syncAnnotationControls(currentFace);
+      updateProgress();
       return;
     }
 
     const ticket = annotationStore.beginSampling(currentFace, validation.quad);
     if (!ticket) return;
     syncAnnotationControls(currentFace);
+    updateProgress();
 
     try {
       const frame = await decodeCapturedImage(ticket.source, performance.now());
@@ -586,12 +724,14 @@ sampleFaceButton.addEventListener('click', () => {
       if (committed && activeFace === ticket.face && annotationStore.get(ticket.face)?.source === ticket.source) {
         syncAnnotationControls(ticket.face);
       }
+      if (committed) updateProgress();
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Sticker sampling failed.';
       const committed = annotationStore.commitSamplingError(ticket, message);
       if (committed && activeFace === ticket.face && annotationStore.get(ticket.face)?.source === ticket.source) {
         syncAnnotationControls(ticket.face);
       }
+      if (committed) updateProgress();
     }
   })();
 });
@@ -601,6 +741,7 @@ captureButton.addEventListener('click', captureFace);
 resetButton.addEventListener('click', resetScan);
 window.addEventListener('pagehide', () => {
   liveDetection.stop();
+  latestLiveDetection = null;
   camera?.stop();
   camera = null;
   setDetectionIdle();

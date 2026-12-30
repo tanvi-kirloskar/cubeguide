@@ -2,13 +2,18 @@ import { describe, expect, it } from 'vitest';
 import type { Point2D, Quad } from '../../src/core/types';
 import type { StickerSamplingResult } from '../../src/vision/capture';
 import {
+  CANONICAL_FACE_ORDER,
   FaceAnnotationStore,
   INITIAL_ANNOTATION_STATUS,
   READY_TO_SAMPLE_STATUS,
   SAMPLED_STATUS,
+  SUGGESTED_CORNERS_STATUS,
   computeContainedRect,
   mapClientPointToImagePoint,
+  scaleQuad,
   validateFaceQuad,
+  alignSuggestedQuadTopLeft,
+  type CubeFaceId,
 } from '../../src/app/annotation-state';
 
 function makeSampleResult(baseR: number, timestampMs = 100): StickerSamplingResult {
@@ -298,5 +303,194 @@ describe('FaceAnnotationStore isolation and async race protection', () => {
     expect(store.size).toBe(0);
     expect(store.get('front')).toBeNull();
     expect(store.get('right')).toBeNull();
+  });
+
+  it('tracks empty -> captured -> sampled readiness and dual progress counts', () => {
+    const store = new FaceAnnotationStore();
+    expect(store.getReadiness('front')).toBe('empty');
+    expect(store.capturedCount).toBe(0);
+    expect(store.sampledCount).toBe(0);
+
+    const src = 'data:image/jpeg;base64,front';
+    store.setCapture('front', src);
+    expect(store.getReadiness('front')).toBe('captured');
+    expect(store.capturedCount).toBe(1);
+    expect(store.sampledCount).toBe(0);
+
+    markQuad(store, 'front', src);
+    const ticket = store.beginSampling('front', VALID_QUAD)!;
+    store.commitSamplingResult(ticket, makeSampleResult(15));
+    expect(store.getReadiness('front')).toBe('sampled');
+    expect(store.capturedCount).toBe(1);
+    expect(store.sampledCount).toBe(1);
+
+    // Undo drops readiness back to captured.
+    store.undoPoint('front');
+    expect(store.getReadiness('front')).toBe('captured');
+    expect(store.sampledCount).toBe(0);
+  });
+
+  it('handles valid and invalid detector-suggested quads safely on capture', () => {
+    const store = new FaceAnnotationStore();
+    const scaled = scaleQuad(VALID_QUAD, { width: 480, height: 270 }, { width: 960, height: 540 })!;
+    expect(scaled[0]).toEqual({ x: 200, y: 160 });
+    expect(scaled[2]).toEqual({ x: 780, y: 760 });
+    expect(scaleQuad(VALID_QUAD, { width: 0, height: 270 }, { width: 960, height: 540 })).toBeNull();
+
+    // Valid suggested quad pre-populates corners with clear editable status.
+    const suggested = store.setCapture('front', 'data:image/jpeg;base64,f1', VALID_QUAD);
+    expect(suggested.fromSuggestion).toBe(true);
+    expect(suggested.points).toHaveLength(4);
+    expect(suggested.statusMessage).toBe(SUGGESTED_CORNERS_STATUS);
+
+    // Editing or clearing removes suggestion flag and lets user adjust freely.
+    const afterUndo = store.undoPoint('front')!;
+    expect(afterUndo.fromSuggestion).toBe(false);
+    expect(afterUndo.points).toHaveLength(3);
+
+    // Invalid (counter-clockwise) suggested quad is ignored on capture.
+    const ccw: Quad = [
+      { x: 100, y: 100 },
+      { x: 100, y: 300 },
+      { x: 300, y: 300 },
+      { x: 300, y: 100 },
+    ];
+    const ignored = store.setCapture('right', 'data:image/jpeg;base64,r1', ccw);
+    expect(ignored.fromSuggestion).toBe(false);
+    expect(ignored.points).toHaveLength(0);
+    expect(ignored.statusMessage).toBe(INITIAL_ANNOTATION_STATUS);
+
+    // Exact real-world regression: slight 2° CCW tilt causes smallest-y corner ordering
+    // to emit [TR, BR, BL, TL], which must be rejected manually and aligned automatically on suggestions.
+    const slightCcwRotated: Quad = [
+      { x: 400, y: 92 },  // physical TR (slightly higher than TL)
+      { x: 408, y: 382 }, // physical BR
+      { x: 108, y: 392 }, // physical BL
+      { x: 100, y: 102 }, // physical TL
+    ];
+    const manualReject = validateFaceQuad(slightCcwRotated);
+    expect(manualReject.valid).toBe(false);
+    if (!manualReject.valid) {
+      expect(manualReject.reason).toBe('wrong_start_corner');
+    }
+
+    const aligned = alignSuggestedQuadTopLeft(slightCcwRotated);
+    expect(aligned).not.toBeNull();
+    expect(aligned![0]).toEqual({ x: 100, y: 102 }); // TL is now corner 1
+    expect(aligned![1]).toEqual({ x: 400, y: 92 });  // TR is now corner 2
+    expect(aligned![2]).toEqual({ x: 408, y: 382 }); // BR is now corner 3
+    expect(aligned![3]).toEqual({ x: 108, y: 392 }); // BL is now corner 4
+
+    const autoAligned = store.setCapture('up', 'data:image/jpeg;base64,u1', slightCcwRotated);
+    expect(autoAligned.fromSuggestion).toBe(true);
+    expect(autoAligned.points[0]).toEqual({ x: 100, y: 102 });
+    expect(autoAligned.points[1]).toEqual({ x: 400, y: 92 });
+    expect(autoAligned.points[2]).toEqual({ x: 408, y: 382 });
+    expect(autoAligned.points[3]).toEqual({ x: 108, y: 392 });
+
+    // Out-of-bounds suggested quad is ignored when image bounds are supplied.
+    const outOfBounds: Quad = [
+      { x: -10, y: 80 },
+      { x: 400, y: 90 },
+      { x: 390, y: 380 },
+      { x: 90, y: 370 },
+    ];
+    const ignoredBounds = store.setCapture(
+      'left',
+      'data:image/jpeg;base64,l1',
+      outOfBounds,
+      { width: 640, height: 480 },
+    );
+    expect(ignoredBounds.fromSuggestion).toBe(false);
+    expect(ignoredBounds.points).toHaveLength(0);
+  });
+
+  it('deep-clones and freezes six-face snapshots so callers cannot mutate store state', () => {
+    const store = new FaceAnnotationStore();
+    const baseByFace: Record<CubeFaceId, number> = {
+      up: 10,
+      right: 40,
+      front: 70,
+      down: 100,
+      left: 130,
+      back: 160,
+    };
+
+    for (const face of CANONICAL_FACE_ORDER) {
+      const src = `data:image/jpeg;base64,${face}`;
+      store.setCapture(face, src, VALID_QUAD);
+      const ticket = store.beginSampling(face, VALID_QUAD)!;
+      store.commitSamplingResult(ticket, makeSampleResult(baseByFace[face], 500));
+    }
+
+    const snapshot = store.buildSixFaceScanSnapshot();
+    expect(snapshot.complete).toBe(true);
+    expect(Object.isFrozen(snapshot)).toBe(true);
+    expect(Object.isFrozen(snapshot.faces)).toBe(true);
+
+    const firstFace = snapshot.faces![0]!;
+    expect(Object.isFrozen(firstFace)).toBe(true);
+    expect(Object.isFrozen(firstFace.quad)).toBe(true);
+    expect(Object.isFrozen(firstFace.quad[0])).toBe(true);
+    expect(Object.isFrozen(firstFace.samples)).toBe(true);
+    expect(Object.isFrozen(firstFace.samples[0])).toBe(true);
+    expect(Object.isFrozen(firstFace.samples[0]!.rgb)).toBe(true);
+    expect(Object.isFrozen(firstFace.samples[0]!.sourceRegion)).toBe(true);
+    expect(Object.isFrozen(firstFace.samples[0]!.sourceRegion![0])).toBe(true);
+
+    // Ensure returned objects are distinct clones from internal store records.
+    const internal = store.get('up')!.samplingResult!.samples[0]!;
+    expect(firstFace.samples[0]!.sourceRegion).not.toBe(internal.sourceRegion);
+    expect(firstFace.samples[0]!.sourceRegion![0]).not.toBe(internal.sourceRegion![0]);
+    expect(firstFace.samples[0]!.rgb).not.toBe(internal.rgb);
+  });
+
+  it('builds a canonical six-face snapshot, refuses incomplete scans, and isolates single-face retakes', () => {
+    const store = new FaceAnnotationStore();
+    const incompleteEmpty = store.buildSixFaceScanSnapshot();
+    expect(incompleteEmpty.complete).toBe(false);
+    expect(incompleteEmpty.capturedCount).toBe(0);
+    expect(incompleteEmpty.sampledCount).toBe(0);
+    expect(incompleteEmpty.missingFaces).toEqual(CANONICAL_FACE_ORDER);
+    expect(incompleteEmpty.faces).toBeNull();
+
+    const baseByFace: Record<CubeFaceId, number> = {
+      up: 10,
+      right: 40,
+      front: 70,
+      down: 100,
+      left: 130,
+      back: 160,
+    };
+
+    for (const face of CANONICAL_FACE_ORDER) {
+      const src = `data:image/jpeg;base64,${face}`;
+      store.setCapture(face, src, VALID_QUAD);
+      const ticket = store.beginSampling(face, VALID_QUAD)!;
+      expect(store.commitSamplingResult(ticket, makeSampleResult(baseByFace[face], 500))).toBe(true);
+    }
+
+    const complete = store.buildSixFaceScanSnapshot();
+    expect(complete.complete).toBe(true);
+    expect(complete.capturedCount).toBe(6);
+    expect(complete.sampledCount).toBe(6);
+    expect(complete.missingFaces).toEqual([]);
+    expect(complete.faces!.map((f) => f.face)).toEqual(CANONICAL_FACE_ORDER);
+    expect(complete.faces!.every((f) => f.samples.length === 9)).toBe(true);
+    expect(complete.faces![2]!.samples[0]!.rgb.r).toBe(70); // front
+
+    // Retaking one face marks only that face missing while leaving the other 5 intact.
+    store.setCapture('back', 'data:image/jpeg;base64,back-retake');
+    const afterRetake = store.buildSixFaceScanSnapshot();
+    expect(afterRetake.complete).toBe(false);
+    expect(afterRetake.capturedCount).toBe(6);
+    expect(afterRetake.sampledCount).toBe(5);
+    expect(afterRetake.missingFaces).toEqual(['back']);
+    expect(store.get('front')?.samplingResult?.samples[0]?.rgb.r).toBe(70);
+    expect(store.get('right')?.samplingResult?.samples[0]?.rgb.r).toBe(40);
+    expect(store.get('up')?.samplingResult?.samples[0]?.rgb.r).toBe(10);
+    expect(store.get('down')?.samplingResult?.samples[0]?.rgb.r).toBe(100);
+    expect(store.get('left')?.samplingResult?.samples[0]?.rgb.r).toBe(130);
+    expect(store.get('back')?.samplingResult).toBeNull();
   });
 });

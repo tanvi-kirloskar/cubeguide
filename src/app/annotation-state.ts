@@ -1,8 +1,20 @@
-import type { Point2D, Quad } from '../core/types';
+import type { ColorSample, Point2D, Quad, TimestampMs } from '../core/types';
 import type { StickerSamplingResult } from '../vision/capture';
 import { isClockwiseQuad, isConvexQuad } from '../vision/geometry';
 
 export type CubeFaceId = 'front' | 'right' | 'back' | 'left' | 'up' | 'down';
+
+export type FaceReadiness = 'empty' | 'captured' | 'sampled';
+
+/** Canonical Singmaster face order for snapshot export and downstream reconstruction. */
+export const CANONICAL_FACE_ORDER: readonly CubeFaceId[] = [
+  'up',
+  'right',
+  'front',
+  'down',
+  'left',
+  'back',
+];
 
 export interface Rect {
   readonly x: number;
@@ -41,6 +53,7 @@ export type FaceQuadValidationResult =
 export interface FaceAnnotationRecord {
   readonly source: string;
   readonly points: readonly Point2D[];
+  readonly fromSuggestion: boolean;
   readonly samplingResult: StickerSamplingResult | null;
   readonly statusMessage: string;
   readonly sampleToken: number;
@@ -53,8 +66,34 @@ export interface SamplingTicket {
   readonly token: number;
 }
 
+export interface SampledFaceSnapshot {
+  readonly face: CubeFaceId;
+  readonly timestampMs: TimestampMs;
+  readonly quad: Quad;
+  readonly samples: readonly ColorSample[];
+}
+
+export type SixFaceScanSnapshot =
+  | {
+      readonly complete: false;
+      readonly capturedCount: number;
+      readonly sampledCount: number;
+      readonly missingFaces: readonly CubeFaceId[];
+      readonly faces: null;
+    }
+  | {
+      readonly complete: true;
+      readonly capturedCount: 6;
+      readonly sampledCount: 6;
+      readonly missingFaces: readonly [];
+      readonly faces: readonly SampledFaceSnapshot[];
+    };
+
 export const INITIAL_ANNOTATION_STATUS =
   'Mark the four corners in order: top-left, top-right, bottom-right, bottom-left.';
+
+export const SUGGESTED_CORNERS_STATUS =
+  'Suggested corners from live detection — verify and adjust before sampling.';
 
 export const READY_TO_SAMPLE_STATUS =
   'Four corners marked. Click "Sample 9 stickers" to measure.';
@@ -156,6 +195,48 @@ export function mapClientPointToImagePoint(params: {
 }
 
 /**
+ * Scores how closely a clockwise quad `[p0, p1, p2, p3]` aligns with an upright
+ * `[TL, TR, BR, BL]` orientation by projecting corners onto `[(-1,-1), (1,-1), (1,1), (-1,1)]`.
+ */
+function uprightOrientationScore(quad: Quad): number {
+  const [p0, p1, p2, p3] = quad;
+  return (
+    (-p0.x - p0.y) +
+    (p1.x - p1.y) +
+    (p2.x + p2.y) +
+    (-p3.x + p3.y)
+  );
+}
+
+/**
+ * Cyclically rotates a clockwise detector-suggested quad so the corner closest to
+ * upright top-left becomes index 0 (`1: TL -> 2: TR -> 3: BR -> 4: BL`), without
+ * reversing winding order. Returns `null` if the quad is not convex and clockwise.
+ */
+export function alignSuggestedQuadTopLeft(quad: Quad): Quad | null {
+  if (!isConvexQuad(quad) || !isClockwiseQuad(quad)) {
+    return null;
+  }
+
+  let bestQuad: Quad = quad;
+  let bestScore = uprightOrientationScore(quad);
+  for (let shift = 1; shift < 4; shift += 1) {
+    const candidate: Quad = [
+      quad[shift]!,
+      quad[(shift + 1) % 4]!,
+      quad[(shift + 2) % 4]!,
+      quad[(shift + 3) % 4]!,
+    ];
+    const score = uprightOrientationScore(candidate);
+    if (score > bestScore) {
+      bestScore = score;
+      bestQuad = candidate;
+    }
+  }
+  return bestQuad;
+}
+
+/**
  * Validates that four manually clicked corners are convex, non-self-intersecting,
  * wound clockwise in image coordinates (+y down), and oriented as TL, TR, BR, BL
  * (without silently reordering points).
@@ -188,21 +269,55 @@ export function validateFaceQuad(points: readonly Point2D[]): FaceQuadValidation
     };
   }
 
-  const [tl, tr, br, bl] = quad;
-  const topMidY = (tl.y + tr.y) / 2;
-  const bottomMidY = (bl.y + br.y) / 2;
-  const leftMidX = (tl.x + bl.x) / 2;
-  const rightMidX = (tr.x + br.x) / 2;
-  if (!(topMidY < bottomMidY && leftMidX < rightMidX)) {
-    return {
-      valid: false,
-      reason: 'wrong_start_corner',
-      message:
-        'Start at the top-left corner and continue clockwise: top-left, top-right, bottom-right, bottom-left.',
-    };
+  // Require the supplied order [p0, p1, p2, p3] to strictly beat all rotated starts
+  // (catches even slight 2° CCW-tilted [TR, BR, BL, TL] quads).
+  const currentScore = uprightOrientationScore(quad);
+  for (let shift = 1; shift < 4; shift += 1) {
+    const rotated: Quad = [
+      quad[shift]!,
+      quad[(shift + 1) % 4]!,
+      quad[(shift + 2) % 4]!,
+      quad[(shift + 3) % 4]!,
+    ];
+    if (uprightOrientationScore(rotated) >= currentScore) {
+      return {
+        valid: false,
+        reason: 'wrong_start_corner',
+        message:
+          'Start at the top-left corner and continue clockwise: top-left, top-right, bottom-right, bottom-left.',
+      };
+    }
   }
 
   return { valid: true, quad };
+}
+
+/**
+ * Scales a `Quad` from one pixel coordinate space to another.
+ * Returns `null` when dimensions are non-positive or non-finite.
+ */
+export function scaleQuad(
+  quad: Quad,
+  fromSize: ImageSize,
+  toSize: ImageSize,
+): Quad | null {
+  if (
+    !Number.isFinite(fromSize.width) || fromSize.width <= 0 ||
+    !Number.isFinite(fromSize.height) || fromSize.height <= 0 ||
+    !Number.isFinite(toSize.width) || toSize.width <= 0 ||
+    !Number.isFinite(toSize.height) || toSize.height <= 0
+  ) {
+    return null;
+  }
+
+  const sx = toSize.width / fromSize.width;
+  const sy = toSize.height / fromSize.height;
+  return [
+    { x: quad[0].x * sx, y: quad[0].y * sy },
+    { x: quad[1].x * sx, y: quad[1].y * sy },
+    { x: quad[2].x * sx, y: quad[2].y * sy },
+    { x: quad[3].x * sx, y: quad[3].y * sy },
+  ];
 }
 
 /**
@@ -218,6 +333,20 @@ export class FaceAnnotationStore {
     return this.records.size;
   }
 
+  get capturedCount(): number {
+    return this.records.size;
+  }
+
+  get sampledCount(): number {
+    let count = 0;
+    for (const record of this.records.values()) {
+      if (record.samplingResult?.status === 'sampled' && record.samplingResult.samples.length === 9) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
   has(face: CubeFaceId): boolean {
     return this.records.has(face);
   }
@@ -226,16 +355,50 @@ export class FaceAnnotationStore {
     return this.records.get(face) ?? null;
   }
 
+  getReadiness(face: CubeFaceId): FaceReadiness {
+    const record = this.records.get(face);
+    if (!record) return 'empty';
+    if (record.samplingResult?.status === 'sampled' && record.samplingResult.samples.length === 9) {
+      return 'sampled';
+    }
+    return 'captured';
+  }
+
   getFirstUncaptured(order: readonly CubeFaceId[]): CubeFaceId | null {
     return order.find((face) => !this.records.has(face)) ?? null;
   }
 
-  setCapture(face: CubeFaceId, source: string): FaceAnnotationRecord {
+  setCapture(
+    face: CubeFaceId,
+    source: string,
+    suggestedQuad?: Quad | null,
+    imageBounds?: ImageSize,
+  ): FaceAnnotationRecord {
+    const alignedSuggestion =
+      suggestedQuad !== undefined && suggestedQuad !== null
+        ? alignSuggestedQuadTopLeft(suggestedQuad)
+        : null;
+    const suggestionValidation =
+      alignedSuggestion !== null ? validateFaceQuad(alignedSuggestion) : null;
+    const withinBounds =
+      suggestionValidation !== null &&
+      suggestionValidation.valid &&
+      (imageBounds === undefined ||
+        suggestionValidation.quad.every(
+          (p) =>
+            p.x >= 0 &&
+            p.x <= imageBounds.width &&
+            p.y >= 0 &&
+            p.y <= imageBounds.height,
+        ));
+    const useSuggestion = suggestionValidation !== null && suggestionValidation.valid && withinBounds;
+
     const record: FaceAnnotationRecord = {
       source,
-      points: [],
+      points: useSuggestion ? suggestionValidation.quad.map((p) => ({ x: p.x, y: p.y })) : [],
+      fromSuggestion: useSuggestion,
       samplingResult: null,
-      statusMessage: INITIAL_ANNOTATION_STATUS,
+      statusMessage: useSuggestion ? SUGGESTED_CORNERS_STATUS : INITIAL_ANNOTATION_STATUS,
       sampleToken: this.allocateToken(),
     };
     this.records.set(face, record);
@@ -252,6 +415,7 @@ export class FaceAnnotationStore {
     const updated: FaceAnnotationRecord = {
       source: record.source,
       points,
+      fromSuggestion: false,
       samplingResult: null,
       statusMessage:
         points.length === 4
@@ -273,6 +437,7 @@ export class FaceAnnotationStore {
     const updated: FaceAnnotationRecord = {
       source: record.source,
       points,
+      fromSuggestion: false,
       samplingResult: null,
       statusMessage:
         points.length === 0
@@ -293,6 +458,7 @@ export class FaceAnnotationStore {
     const updated: FaceAnnotationRecord = {
       source: record.source,
       points: [],
+      fromSuggestion: false,
       samplingResult: null,
       statusMessage: INITIAL_ANNOTATION_STATUS,
       sampleToken: this.allocateToken(),
@@ -310,6 +476,7 @@ export class FaceAnnotationStore {
     const updated: FaceAnnotationRecord = {
       source: record.source,
       points: record.points,
+      fromSuggestion: false,
       samplingResult: null,
       statusMessage: message,
       sampleToken: this.allocateToken(),
@@ -328,6 +495,7 @@ export class FaceAnnotationStore {
     this.records.set(face, {
       source: record.source,
       points: record.points,
+      fromSuggestion: record.fromSuggestion,
       samplingResult: null,
       statusMessage: 'Sampling nine sticker regions…',
       sampleToken: token,
@@ -350,6 +518,7 @@ export class FaceAnnotationStore {
       this.records.set(ticket.face, {
         source: record.source,
         points: record.points,
+        fromSuggestion: record.fromSuggestion,
         samplingResult: null,
         statusMessage:
           result.message ?? 'Could not sample all nine stickers. Adjust the corners and try again.',
@@ -361,6 +530,7 @@ export class FaceAnnotationStore {
     this.records.set(ticket.face, {
       source: record.source,
       points: record.points,
+      fromSuggestion: record.fromSuggestion,
       samplingResult: result,
       statusMessage: SAMPLED_STATUS,
       sampleToken: record.sampleToken,
@@ -377,11 +547,79 @@ export class FaceAnnotationStore {
     this.records.set(ticket.face, {
       source: record.source,
       points: record.points,
+      fromSuggestion: record.fromSuggestion,
       samplingResult: null,
       statusMessage: message,
       sampleToken: record.sampleToken,
     });
     return true;
+  }
+
+  /**
+   * Builds an immutable in-memory six-face raw RGB scan snapshot in canonical
+   * Singmaster order (`U, R, F, D, L, B`). Refuses incomplete scans cleanly.
+   */
+  buildSixFaceScanSnapshot(): SixFaceScanSnapshot {
+    const missingFaces: CubeFaceId[] = [];
+    for (const face of CANONICAL_FACE_ORDER) {
+      if (this.getReadiness(face) !== 'sampled') {
+        missingFaces.push(face);
+      }
+    }
+
+    if (missingFaces.length > 0) {
+      return Object.freeze({
+        complete: false as const,
+        capturedCount: this.capturedCount,
+        sampledCount: this.sampledCount,
+        missingFaces: Object.freeze([...missingFaces]),
+        faces: null,
+      });
+    }
+
+    const faces: SampledFaceSnapshot[] = CANONICAL_FACE_ORDER.map((face) => {
+      const record = this.records.get(face)!;
+      const result = record.samplingResult!;
+      const p = record.points;
+      const quad: Quad = Object.freeze([
+        Object.freeze({ x: p[0]!.x, y: p[0]!.y }),
+        Object.freeze({ x: p[1]!.x, y: p[1]!.y }),
+        Object.freeze({ x: p[2]!.x, y: p[2]!.y }),
+        Object.freeze({ x: p[3]!.x, y: p[3]!.y }),
+      ] as const);
+      const samples: readonly ColorSample[] = Object.freeze(
+        result.samples.map((s) => {
+          const clonedRegion: Quad | undefined = s.sourceRegion
+            ? (Object.freeze([
+                Object.freeze({ x: s.sourceRegion[0].x, y: s.sourceRegion[0].y }),
+                Object.freeze({ x: s.sourceRegion[1].x, y: s.sourceRegion[1].y }),
+                Object.freeze({ x: s.sourceRegion[2].x, y: s.sourceRegion[2].y }),
+                Object.freeze({ x: s.sourceRegion[3].x, y: s.sourceRegion[3].y }),
+              ] as const) as Quad)
+            : undefined;
+          return Object.freeze({
+            ...s,
+            rgb: Object.freeze({ r: s.rgb.r, g: s.rgb.g, b: s.rgb.b }),
+            ...(s.lab !== undefined ? { lab: Object.freeze({ l: s.lab.l, a: s.lab.a, b: s.lab.b }) } : {}),
+            ...(clonedRegion !== undefined ? { sourceRegion: clonedRegion } : {}),
+          });
+        }),
+      );
+      return Object.freeze({
+        face,
+        timestampMs: result.samples[0]!.timestampMs,
+        quad,
+        samples,
+      });
+    });
+
+    return Object.freeze({
+      complete: true as const,
+      capturedCount: 6 as const,
+      sampledCount: 6 as const,
+      missingFaces: Object.freeze([] as const),
+      faces: Object.freeze(faces),
+    });
   }
 
   resetAll(): void {

@@ -611,6 +611,7 @@ body { background:var(--product-paper); color:var(--product-ink); }
 .progress-rail { height:5px; margin-top:14px; background:#edf0e9; border-radius:8px; overflow:hidden; }
 .progress-rail div { width:0; height:100%; background:var(--product-green); border-radius:8px; transition:width .25s ease; }
 .progress-panel p { margin:8px 0 0; color:var(--product-muted); font-size:11px; }
+.progress-panel .progress-sub { margin-top:4px; color:#5a665b; font:600 9px var(--mono); letter-spacing:.5px; }
 .scan-layout { display:grid; grid-template-columns:minmax(0,1.55fr) minmax(300px,.85fr); gap:19px; align-items:start; }
 .camera-panel,.faces-panel { min-width:0; background:#fff; border:1px solid var(--product-line); border-radius:14px; padding:19px; }
 .panel-heading { display:flex; align-items:center; justify-content:space-between; margin-bottom:15px; }
@@ -658,7 +659,8 @@ body { background:var(--product-paper); color:var(--product-ink); }
 .face-choice:hover { background:#f1f4ed; }
 .face-choice.active { border-color:#b9cbb5; background:#f0f5ed; }
 .face-choice-marker { display:grid; place-items:center; width:27px; height:27px; flex:none; border-radius:7px; background:#e9ede6; color:#68776a; font:700 10px var(--mono); }
-.face-choice.captured .face-choice-marker { background:#dcebd8; color:#32633d; }
+.face-choice.captured .face-choice-marker { background:#f3ead2; color:#7b5c1a; }
+.face-choice.sampled .face-choice-marker { background:#dcebd8; color:#2b5d36; }
 .face-choice-copy { display:grid; gap:1px; min-width:0; }
 .face-choice-copy strong { font-size:11px; font-weight:650; }
 .face-choice-copy small { color:#879087; font-size:9px; }
@@ -719,4 +721,37 @@ body { background:var(--product-paper); color:var(--product-ink); }
  .annotation-panel { padding:14px; }
  .annotation-actions>span { width:100%; }
  .sticker-results { grid-template-columns:repeat(3,minmax(0,1fr)); }
+}
+
+/* --- Six-face review net (U / L / F / R / B / D) --- */
+.net-panel { margin-top:18px; padding:19px; border:1px solid var(--product-line); border-radius:14px; background:#fff; }
+.net-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.net-heading>div { display:flex; align-items:center; gap:10px; }
+.net-heading h2 { margin:0; font-size:15px; }
+.net-progress { color:var(--product-green); font:700 10px var(--mono); letter-spacing:.5px; }
+.net-status { margin:10px 0 16px; color:var(--product-muted); font-size:11px; line-height:1.5; }
+.cube-net { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); grid-template-rows:repeat(3,auto); gap:10px; max-width:680px; margin-inline:auto; }
+.net-face { display:grid; gap:7px; padding:9px; border:1px solid var(--product-line); border-radius:10px; background:#fafbf8; color:var(--product-ink); text-align:left; cursor:pointer; }
+.net-face:hover { border-color:#b9cbb5; background:#f2f6ef; }
+.net-face.is-active { border-color:var(--product-green); box-shadow:0 0 0 2px #dcebd8; }
+.net-face.is-captured { border-color:#e2d0a3; background:#fdfaf1; }
+.net-face.is-sampled { border-color:#bdd5b4; background:#f4f9f1; }
+.net-face-up { grid-column:2; grid-row:1; }
+.net-face-left { grid-column:1; grid-row:2; }
+.net-face-front { grid-column:2; grid-row:2; }
+.net-face-right { grid-column:3; grid-row:2; }
+.net-face-back { grid-column:4; grid-row:2; }
+.net-face-down { grid-column:2; grid-row:3; }
+.net-face-header { display:flex; align-items:center; justify-content:space-between; gap:4px; }
+.net-face-header strong { font-size:10px; font-weight:700; }
+.net-face-header span { color:#7a847a; font:600 8px var(--mono); text-transform:uppercase; }
+.net-face.is-sampled .net-face-header span { color:#2b5d36; }
+.net-face.is-captured .net-face-header span { color:#7b5c1a; }
+.net-mini-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; }
+.net-mini-cell { aspect-ratio:1; border:1px dashed #cfd6cb; border-radius:4px; background:#eef1eb; }
+.net-face.is-sampled .net-mini-cell { border:1px solid #0002; }
+@media (max-width:760px) {
+ .net-panel { padding:14px; }
+ .cube-net { grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:auto; }
+ .net-face-up,.net-face-left,.net-face-front,.net-face-right,.net-face-back,.net-face-down { grid-column:auto; grid-row:auto; }
 }
