@@ -1,73 +1,64 @@
 # CubeGuide
 
-CubeGuide is a browser-based 3×3 Rubik's Cube solving assistant built incrementally from first principles.
+CubeGuide is a browser-based 3×3 Rubik's Cube tutor. The product is being built around a guided physical-cube workflow: scan the six faces, reconstruct and validate the cube state, solve it, then guide and verify each physical move.
 
-The eventual application will capture a live camera feed, detect physical cube faces, classify the nine stickers per face, validate and reconstruct the digital cube state, compute a solving sequence, render an interactive 3D simulation, overlay AR move guidance, and verify physical moves while handling tracking loss.
+## Current application milestone
 
-## Current Phase
+**Guided camera scan prototype** — branch: `feature/app-shell-live-camera`
 
-**Phase 0 — Technical Feasibility & De-risking** (branch: `phase-0/de-risking`)
+The current browser app provides:
+- A live camera preview using the browser's `getUserMedia` API.
+- Guided selection of six named faces (front, right, back, left, up, down).
+- In-session still-frame capture and scan progress.
+- Retake/reset controls and camera permission/error handling.
+- Responsive desktop and mobile layouts.
 
-Because a physical cube is not yet available, initial experiments rely on recorded images, public datasets, and synthetic fixtures.
+**Important limitation:** this is a capture/UI milestone, not an automatic cube scanner. The six face labels are selected by the user; frames are not yet analysed for cube geometry or sticker colours. Captures remain in page memory and are not uploaded or persisted. No cube-state reconstruction, solver, AR move guidance, or move verification is connected yet.
 
-Main feasibility spikes:
+## Technical foundation
 
-- **E1 — Cube Detection & Tracking** (`Status: Not started.`)
-- **E2 — Sticker Colour Recognition** (`Status: Not started.`)
+- **Vite + TypeScript (strict mode)** — browser application foundation.
+- **Classical computer vision experiments** — pure TypeScript image processing, geometric candidate generation, evaluation harnesses and unit tests under `src/vision` and `experiments/e1-detection`.
+- **Vitest + ESLint** — automated unit tests and linting.
+- No backend or database is required for the current browser-first milestone.
 
-No accuracy, tracking, or dataset completion claims are made yet.
+## Run locally
 
-## Tech Stack (Task 0.1 Foundation)
-
-- **Vite** — local development server and production bundler
-- **TypeScript (strict mode)** — static typing for contracts and future vision modules
-- **Vanilla TypeScript** — lightweight Phase 0 dashboard with no UI framework yet
-- **Vitest** — unit testing
-- **ESLint** — flat-config linting
-
-No backend, database, cloud services, YOLO, PyTorch, TensorFlow, or OpenCV.js are installed in this phase.
-
-## Getting Started
-
-On Windows PowerShell, use `npm.cmd` because the PowerShell `npm` script wrapper is blocked by execution policy.
+On Windows PowerShell:
 
 ```powershell
 npm.cmd install
 npm.cmd run dev
 ```
 
-Open the local URL printed by Vite to view the CubeGuide Computer Vision Feasibility Lab dashboard.
+Open the local URL printed by Vite. Camera access requires localhost or a secure HTTPS context and browser permission.
 
-## Scripts
+## Quality checks
 
-| Command | Purpose |
-| --- | --- |
-| `npm.cmd run dev` | Start the Vite development server |
-| `npm.cmd run build` | Build the production bundle into `dist/` |
-| `npm.cmd run typecheck` | Run strict TypeScript checking (`tsc --noEmit`) |
-| `npm.cmd run test` | Execute Vitest unit tests (`vitest run`) |
-| `npm.cmd run lint` | Lint source, test, and config files with ESLint |
-
-## Project Structure
-
-```text
-cubeguide/
-├── docs/phase-0/          # Specification, experiment log, dataset register, architecture
-├── experiments/           # E1 and E2 experiment workspace guides
-├── public/fixtures/       # Browser-served fixtures (none downloaded yet)
-├── src/
-│   ├── core/              # Shared TypeScript contracts, validators, experiment metadata
-│   ├── vision/            # Interface boundaries for detection, geometry, colour, tracking
-│   ├── main.ts            # Feasibility Lab dashboard entry point
-│   └── styles.css         # Engineering dashboard styles
-└── tests/
-    ├── unit/              # Unit tests for contracts and validation helpers
-    └── fixtures/          # Test fixture documentation
+```powershell
+npm.cmd run typecheck
+npm.cmd run lint
+npm.cmd run test
+npm.cmd run build
 ```
 
-## Documentation
+## Repository areas
 
-- [Phase 0 Specification](docs/phase-0/README.md) — preserved original de-risking specification
-- [Architecture Overview](docs/phase-0/architecture.md) — module responsibilities and planned data flow
-- [Experiment Log](docs/phase-0/experiment-log.md) — methodology and results template
-- [Dataset Register](docs/phase-0/dataset-register.md) — dataset provenance, licences, and limitations
+- `src/app/` — browser camera session lifecycle.
+- `src/product-app.ts` — guided scan application UI and in-session capture flow.
+- `src/vision/` — detection, geometry, colour and tracking foundations.
+- `experiments/e1-detection/` — detection candidate experiments, protocols and evaluation.
+- `experiments/e2_colour/` — colour calibration experiment code and reports.
+- `docs/phase-0/` — original feasibility specification, architecture and experiment records.
+- `local-data/` — private local capture data; ignored by Git and never to be committed.
+
+## Current limitations and next milestones
+
+1. Validate the camera scan UI on the local browser and real camera.
+2. Connect captured frames to a measured, perspective-tolerant cube-face detector.
+3. Add per-sticker colour sampling and calibrated classification.
+4. Reconstruct and validate a legal 3×3 cube state.
+5. Integrate a solver and replay-check its solution.
+6. Build the teaching flow: 3D/AR move instructions, physical move verification and recovery.
+
+Experimental detection results must not be presented as production accuracy until independently validated on suitable real-cube data.
