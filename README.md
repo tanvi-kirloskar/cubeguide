@@ -10,10 +10,12 @@ The current browser app provides:
 - A live camera preview using the browser's `getUserMedia` API.
 - Guided selection of six named faces (front, right, back, left, up, down).
 - In-session still-frame capture and scan progress.
+- Manual four-corner annotation of captured face images in TL, TR, BR, BL order.
+- Perspective-aware sampling of nine sticker interiors per annotated face, with raw RGB measurements displayed in row-major order.
 - Retake/reset controls and camera permission/error handling.
 - Responsive desktop and mobile layouts.
 
-**Important limitation:** this is a capture/UI milestone, not an automatic cube scanner. The six face labels are selected by the user; frames are not yet analysed for cube geometry or sticker colours. Captures remain in page memory and are not uploaded or persisted. No cube-state reconstruction, solver, AR move guidance, or move verification is connected yet.
+**Important limitation:** this is a capture/UI milestone, not an automatic cube scanner. The six face labels and each face's four corners are selected manually by the user. Sticker interiors are sampled from those supplied corners, but automatic face detection and calibrated colour classification are not implemented. Captures remain in page memory and are not uploaded or persisted. No cube-state reconstruction, solver, AR move guidance, or move verification is connected yet.
 
 ## Technical foundation
 
@@ -45,6 +47,7 @@ npm.cmd run build
 ## Repository areas
 
 - `src/app/` — browser camera session lifecycle.
+- `src/vision/capture/` — browser-local image decoding and perspective-aware sticker sampling.
 - `src/product-app.ts` — guided scan application UI and in-session capture flow.
 - `src/vision/` — detection, geometry, colour and tracking foundations.
 - `experiments/e1-detection/` — detection candidate experiments, protocols and evaluation.
@@ -54,9 +57,9 @@ npm.cmd run build
 
 ## Current limitations and next milestones
 
-1. Validate the camera scan UI on the local browser and real camera.
-2. Connect captured frames to a measured, perspective-tolerant cube-face detector.
-3. Add per-sticker colour sampling and calibrated classification.
+1. Validate manual corner annotation and sticker sampling on real cube captures.
+2. Connect captured frames to a measured, perspective-tolerant automatic cube-face detector.
+3. Add calibrated per-sticker colour classification.
 4. Reconstruct and validate a legal 3×3 cube state.
 5. Integrate a solver and replay-check its solution.
 6. Build the teaching flow: 3D/AR move instructions, physical move verification and recovery.
