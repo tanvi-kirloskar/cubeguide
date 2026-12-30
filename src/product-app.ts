@@ -8,7 +8,14 @@ import {
   type Rect,
 } from './app/annotation-state';
 import { startCameraSession, describeCameraError, type CameraSession } from './app/camera-session';
+import {
+  LiveDetectionController,
+  computeVideoDisplayRect,
+  mapFrameQuadToOverlayQuad,
+} from './app/live-detection';
+import type { DetectionResult } from './core/types';
 import { decodeCapturedImage, sampleStickerColors, type StickerSamplingResult } from './vision/capture';
+import { createCubeFaceDetector, type ImageFrame } from './vision/detection';
 
 type Face = CubeFaceId;
 const faces: ReadonlyArray<{ id: Face; label: string; hint: string }> = [
@@ -25,6 +32,9 @@ const rootElement = document.querySelector<HTMLElement>('#app');
 if (!rootElement) throw new Error('Could not find #app mount element.');
 const root: HTMLElement = rootElement;
 let camera: CameraSession | null = null;
+const faceDetector = createCubeFaceDetector();
+const captureBufferCanvas = document.createElement('canvas');
+const captureBufferContext = captureBufferCanvas.getContext('2d', { willReadFrequently: true });
 const annotationStore = new FaceAnnotationStore();
 let activeFace: Face = 'front';
 let annotationRenderVersion = 0;
@@ -46,9 +56,14 @@ root.innerHTML = `
         <div class="panel-heading"><div><span class="step-index">01</span><h2>Camera view</h2></div><span id="camera-status" class="camera-state">CAMERA OFF</span></div>
         <div class="camera-viewport">
           <video id="camera-video" autoplay muted playsinline aria-label="Live camera preview"></video>
+          <canvas id="detection-overlay" class="detection-overlay" aria-hidden="true"></canvas>
           <div class="camera-empty" id="camera-empty"><span class="camera-icon">◎</span><strong>Your camera view will appear here</strong><small>Place your cube on a plain, well-lit surface.</small></div>
           <div class="face-guide" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
           <span class="guide-caption" id="guide-caption">FIT ONE FULL FACE INSIDE THE FRAME</span>
+        </div>
+        <div class="detection-bar" id="detection-bar" data-state="idle">
+          <span class="detection-pill" id="detection-badge">DETECTION IDLE</span>
+          <span class="detection-message" id="detection-message" aria-live="polite">Start the camera to check for a cube face. Manual capture is always available.</span>
         </div>
         <div class="camera-controls"><button id="camera-toggle" class="action-primary" type="button">Start camera</button><button id="capture-button" class="action-secondary" type="button" disabled>Capture <span id="capture-face">Front</span></button></div>
         <p class="privacy-hint">◇ Captures stay in this browser session. Nothing is uploaded.</p><p class="camera-error" id="camera-error" role="alert" hidden></p>
@@ -75,6 +90,11 @@ root.innerHTML = `
 </div>`;
 
 const video = root.querySelector<HTMLVideoElement>('#camera-video')!;
+const detectionOverlay = root.querySelector<HTMLCanvasElement>('#detection-overlay')!;
+const detectionOverlayContext = detectionOverlay.getContext('2d');
+const detectionBar = root.querySelector<HTMLElement>('#detection-bar')!;
+const detectionBadge = root.querySelector<HTMLElement>('#detection-badge')!;
+const detectionMessage = root.querySelector<HTMLElement>('#detection-message')!;
 const cameraToggle = root.querySelector<HTMLButtonElement>('#camera-toggle')!;
 const captureButton = root.querySelector<HTMLButtonElement>('#capture-button')!;
 const cameraStatus = root.querySelector<HTMLElement>('#camera-status')!;
@@ -148,10 +168,150 @@ function updateProgress(): void {
   resetButton.disabled = count === 0;
   renderFaces();
 }
+function clearDetectionOverlay(): void {
+  if (!detectionOverlayContext) return;
+  detectionOverlayContext.clearRect(0, 0, detectionOverlay.width, detectionOverlay.height);
+}
+
+function setDetectionIdle(): void {
+  clearDetectionOverlay();
+  detectionBar.dataset.state = 'idle';
+  detectionBadge.textContent = 'DETECTION IDLE';
+  detectionMessage.textContent =
+    'Start the camera to check for a cube face. Manual capture is always available.';
+}
+
+function renderDetectionOverlay(
+  result: DetectionResult,
+  frameSize: { width: number; height: number } | null,
+): void {
+  if (!detectionOverlayContext) return;
+  const bounds = video.getBoundingClientRect();
+  const cssW = Math.round(bounds.width);
+  const cssH = Math.round(bounds.height);
+  if (cssW <= 0 || cssH <= 0) {
+    clearDetectionOverlay();
+    return;
+  }
+
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const targetW = Math.round(cssW * dpr);
+  const targetH = Math.round(cssH * dpr);
+  if (detectionOverlay.width !== targetW || detectionOverlay.height !== targetH) {
+    detectionOverlay.width = targetW;
+    detectionOverlay.height = targetH;
+  }
+
+  detectionOverlayContext.setTransform(dpr, 0, 0, dpr, 0, 0);
+  detectionOverlayContext.clearRect(0, 0, cssW, cssH);
+
+  if (
+    !result.quad ||
+    !frameSize ||
+    (result.status !== 'detected' && result.status !== 'low_confidence')
+  ) {
+    return;
+  }
+
+  const displayRect = computeVideoDisplayRect(
+    { width: cssW, height: cssH },
+    { width: video.videoWidth || frameSize.width, height: video.videoHeight || frameSize.height },
+  );
+  if (!displayRect) return;
+
+  const overlayQuad = mapFrameQuadToOverlayQuad(result.quad, frameSize, displayRect);
+  if (!overlayQuad) return;
+
+  const isDetected = result.status === 'detected';
+  const stroke = isDetected ? '#b7e37b' : '#f5c451';
+  const fill = isDetected ? 'rgba(183, 227, 123, 0.14)' : 'rgba(245, 196, 81, 0.12)';
+
+  detectionOverlayContext.save();
+  detectionOverlayContext.beginPath();
+  detectionOverlayContext.moveTo(overlayQuad[0].x, overlayQuad[0].y);
+  detectionOverlayContext.lineTo(overlayQuad[1].x, overlayQuad[1].y);
+  detectionOverlayContext.lineTo(overlayQuad[2].x, overlayQuad[2].y);
+  detectionOverlayContext.lineTo(overlayQuad[3].x, overlayQuad[3].y);
+  detectionOverlayContext.closePath();
+  detectionOverlayContext.fillStyle = fill;
+  detectionOverlayContext.fill();
+  detectionOverlayContext.lineWidth = 2.5;
+  detectionOverlayContext.strokeStyle = stroke;
+  if (!isDetected) detectionOverlayContext.setLineDash([7, 5]);
+  detectionOverlayContext.stroke();
+  detectionOverlayContext.setLineDash([]);
+
+  for (const pt of overlayQuad) {
+    detectionOverlayContext.beginPath();
+    detectionOverlayContext.arc(pt.x, pt.y, 4.5, 0, Math.PI * 2);
+    detectionOverlayContext.fillStyle = stroke;
+    detectionOverlayContext.fill();
+  }
+  detectionOverlayContext.restore();
+}
+
+function updateDetectionUi(
+  result: DetectionResult,
+  frameSize: { width: number; height: number } | null,
+): void {
+  renderDetectionOverlay(result, frameSize);
+  detectionBar.dataset.state = result.status;
+  if (result.status === 'detected') {
+    detectionBadge.textContent = 'FACE DETECTED';
+    detectionMessage.textContent = `Heuristic score ${Math.round(result.confidence * 100)}% — capture manually when aligned.`;
+  } else if (result.status === 'low_confidence') {
+    detectionBadge.textContent = 'LOW CONFIDENCE';
+    detectionMessage.textContent =
+      result.message ?? 'Candidate is ambiguous or weak — hold steady or capture manually.';
+  } else if (result.status === 'error') {
+    detectionBadge.textContent = 'DETECTION ERROR';
+    detectionMessage.textContent =
+      result.message ?? 'Live detection hit an error. Manual capture is still available.';
+  } else {
+    detectionBadge.textContent = 'SEARCHING';
+    detectionMessage.textContent =
+      'No cube face detected yet. Align one full face or capture manually.';
+  }
+}
+
+function readLiveVideoFrame(timestampMs: number): ImageFrame | null {
+  if (!camera || !captureBufferContext || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
+    return null;
+  }
+  const scale = Math.min(1, 480 / video.videoWidth, 270 / video.videoHeight);
+  const targetW = Math.max(1, Math.round(video.videoWidth * scale));
+  const targetH = Math.max(1, Math.round(video.videoHeight * scale));
+  if (captureBufferCanvas.width !== targetW || captureBufferCanvas.height !== targetH) {
+    captureBufferCanvas.width = targetW;
+    captureBufferCanvas.height = targetH;
+  }
+  captureBufferContext.drawImage(video, 0, 0, targetW, targetH);
+  const imageData = captureBufferContext.getImageData(0, 0, targetW, targetH);
+  return {
+    width: imageData.width,
+    height: imageData.height,
+    data: imageData.data,
+    timestampMs,
+    sourceId: 'live-camera',
+  };
+}
+
+const liveDetection = new LiveDetectionController({
+  minIntervalMs: 160,
+  readFrame: readLiveVideoFrame,
+  detect: (frame) => faceDetector.detect(frame),
+  onResult: (result, frameSize) => {
+    if (!camera) return;
+    updateDetectionUi(result, frameSize);
+  },
+});
+
 async function toggleCamera(): Promise<void> {
   cameraError.hidden = true;
   if (camera) {
+    liveDetection.stop();
     camera.stop(); camera = null;
+    setDetectionIdle();
     cameraToggle.textContent = 'Start camera';
     captureButton.disabled = true;
     cameraStatus.textContent = 'CAMERA OFF';
@@ -166,7 +326,14 @@ async function toggleCamera(): Promise<void> {
     cameraToggle.textContent = 'Stop camera'; cameraToggle.disabled = false;
     captureButton.disabled = false;
     cameraStatus.textContent = 'CAMERA LIVE'; cameraStatus.classList.add('online');
+    detectionBar.dataset.state = 'not_detected';
+    detectionBadge.textContent = 'SEARCHING';
+    detectionMessage.textContent =
+      'Checking live preview locally for a 3×3 cube face…';
+    liveDetection.start();
   } catch (error) {
+    liveDetection.stop();
+    setDetectionIdle();
     cameraError.textContent = describeCameraError(error); cameraError.hidden = false;
     cameraToggle.textContent = 'Try camera again'; cameraToggle.disabled = false;
   }
@@ -432,5 +599,13 @@ sampleFaceButton.addEventListener('click', () => {
 cameraToggle.addEventListener('click', () => void toggleCamera());
 captureButton.addEventListener('click', captureFace);
 resetButton.addEventListener('click', resetScan);
-window.addEventListener('pagehide', () => camera?.stop(), { once: true });
+window.addEventListener('pagehide', () => {
+  liveDetection.stop();
+  camera?.stop();
+  camera = null;
+  setDetectionIdle();
+});
+window.addEventListener('resize', () => {
+  if (!camera) clearDetectionOverlay();
+});
 renderFaces(); updateSelectedFace(); updateProgress();

@@ -30,3 +30,4 @@ export * from './sobel';
 export * from './nms';
 export * from './hysteresis';
 export * from './fixed-roi-detector';
+export * from './cube-face-detector';
