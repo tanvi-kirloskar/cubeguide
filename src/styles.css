@@ -685,3 +685,28 @@ body { background:var(--product-paper); color:var(--product-ink); }
  .face-choice-action { display:none; }
  .product-footer { flex-direction:column; }
 }
+
+
+/* --- Manual face annotation and sticker measurement --- */
+.annotation-panel { margin-top:18px; padding:19px; border:1px solid var(--product-line); border-radius:14px; background:#fff; }
+.annotation-panel[hidden] { display:none; }
+.annotation-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.annotation-heading>div { display:flex; align-items:center; gap:10px; }
+.annotation-heading h2 { margin:0; font-size:15px; }
+.annotation-heading>span { color:var(--product-green); font:600 10px var(--mono); }
+.annotation-help { max-width:760px; margin:12px 0; color:var(--product-muted); font-size:12px; line-height:1.6; }
+#annotation-canvas { display:block; width:100%; height:auto; max-height:520px; object-fit:contain; border-radius:9px; background:#172019; cursor:crosshair; touch-action:manipulation; }
+.annotation-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-top:12px; }
+.annotation-actions>span { margin-right:auto; color:var(--product-muted); font:600 10px var(--mono); }
+.annotation-actions .reset-button { border:1px solid var(--product-line); border-radius:7px; }
+.annotation-actions .reset-button:disabled { opacity:.35; }
+.sampling-status { margin:12px 0 0; color:var(--product-muted); font-size:11px; }
+.sticker-results { display:grid; grid-template-columns:repeat(9,minmax(0,1fr)); gap:7px; margin-top:12px; }
+.sticker-result { display:grid; justify-items:center; gap:5px; min-width:0; padding:8px 3px; border:1px solid var(--product-line); border-radius:7px; background:#fafbf8; }
+.sticker-swatch { width:25px; height:25px; border:1px solid #0002; border-radius:5px; }
+.sticker-result small { color:var(--product-muted); font:9px var(--mono); text-align:center; overflow-wrap:anywhere; }
+@media (max-width:760px) {
+ .annotation-panel { padding:14px; }
+ .annotation-actions>span { width:100%; }
+ .sticker-results { grid-template-columns:repeat(3,minmax(0,1fr)); }
+}
