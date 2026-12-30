@@ -25,4 +25,8 @@ export interface FaceDetector {
 }
 
 export * from './image-ops';
+export * from './gaussian-blur';
+export * from './sobel';
+export * from './nms';
+export * from './hysteresis';
 export * from './fixed-roi-detector';
