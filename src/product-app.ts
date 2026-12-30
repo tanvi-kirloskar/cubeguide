@@ -116,7 +116,7 @@ function renderFaces(): void {
     action.className = 'face-choice-action';
     action.textContent = captured ? 'Retake' : 'Select';
     button.append(marker, copy, action);
-    button.addEventListener('click', () => { activeFace = face.id; renderFaces(); updateSelectedFace(); if (captures.has(face.id)) void openAnnotation(face.id); });
+    button.addEventListener('click', () => { activeFace = face.id; renderFaces(); updateSelectedFace(); void openAnnotation(face.id); });
     faceList.append(button);
   }
 }
@@ -248,7 +248,7 @@ clearCornersButton.addEventListener('click', () => { annotationPoints = []; cons
 sampleFaceButton.addEventListener('click', async () => {
   if (annotationPoints.length !== 4) return;
   const source = captures.get(activeFace); if (!source) return;
-  const quad = annotationPoints as Quad;
+  const quad: Quad = [annotationPoints[0]!, annotationPoints[1]!, annotationPoints[2]!, annotationPoints[3]!];
   try {
     const frame = await decodeCapturedImage(source, performance.now());
     const result = sampleStickerColors(frame, quad, frame.timestampMs);
